@@ -1,0 +1,60 @@
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ToastRefundPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    refund_id: str = Field(min_length=1, max_length=160)
+    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    created_at: datetime
+
+
+class ToastOrderPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=160)
+    location: str = Field(min_length=1, max_length=64)
+    business_date: date
+    placed_at: datetime
+    service: Literal["lunch", "dinner"]
+    covers: int = Field(ge=1)
+    gross_sales: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    discounts: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    tax: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    tips: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    status: Literal["completed"]
+    currency: str = Field(min_length=3, max_length=3)
+    refunds: list[ToastRefundPayload] = Field(default_factory=list)
+
+
+class ReservationPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=160)
+    location: str = Field(min_length=1, max_length=64)
+    business_date: date
+    reservation_time: datetime
+    service: Literal["lunch", "dinner"]
+    party_size: int = Field(ge=1)
+    status: Literal["seated", "no_show", "cancelled", "confirmed"]
+    source: str = Field(min_length=1, max_length=32)
+
+
+class GoogleAdCampaignPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    campaign_id: str = Field(min_length=1, max_length=160)
+    campaign_name: str = Field(min_length=1, max_length=255)
+    location: str = Field(min_length=1, max_length=64)
+    business_date: date
+    impressions: int = Field(ge=0)
+    clicks: int = Field(ge=0)
+    spend: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    attributed_revenue: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    currency: str = Field(min_length=3, max_length=3)

@@ -1,0 +1,105 @@
+name: servicepulse
+
+x-backend-environment: &backend-environment
+  DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://servicepulse:servicepulse@postgres:5432/servicepulse}
+  MOCK_BASE_URL: ${MOCK_BASE_URL:-http://mock-providers:8100}
+  DEMO_DATE: ${DEMO_DATE:-2026-03-29}
+  TIMEZONE: ${TIMEZONE:-Europe/London}
+  BACKFILL_DAYS: ${BACKFILL_DAYS:-90}
+  REQUIRED_SOURCES: ${REQUIRED_SOURCES:-toast,opentable,google_ads}
+  CONNECTOR_MAX_ATTEMPTS: ${CONNECTOR_MAX_ATTEMPTS:-3}
+  CONNECTOR_BACKOFF_SECONDS: ${CONNECTOR_BACKOFF_SECONDS:-0.25}
+  HTTP_TIMEOUT_SECONDS: ${HTTP_TIMEOUT_SECONDS:-10}
+  PIPELINE_LOCK_TTL_SECONDS: ${PIPELINE_LOCK_TTL_SECONDS:-600}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:5173}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-servicepulse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-servicepulse}
+      POSTGRES_DB: ${POSTGRES_DB:-servicepulse}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    restart: unless-stopped
+
+  mock-providers:
+    build:
+      context: ./mock_providers
+    environment:
+      PYTHONUNBUFFERED: "1"
+    ports:
+      - "${MOCK_PORT:-8100}:8100"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health', timeout=2)",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: servicepulse-backend:local
+    environment: *backend-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mock-providers:
+        condition: service_healthy
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  seed:
+    image: servicepulse-backend:local
+    command: ["python", "/srv/servicepulse/scripts/seed_data.py"]
+    environment: *backend-environment
+    depends_on:
+      backend:
+        condition: service_healthy
+      mock-providers:
+        condition: service_healthy
+    restart: "no"
+
+  frontend:
+    build:
+      context: ./frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+      seed:
+        condition: service_completed_successfully
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    restart: unless-stopped
+
+volumes:
+  postgres_data:

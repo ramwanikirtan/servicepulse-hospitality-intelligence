@@ -1,0 +1,15 @@
+LOCATIONS: tuple[dict[str, object], ...] = (
+    {"slug": "mayfair", "name": "Mayfair", "capacity": 120, "timezone": "Europe/London"},
+    {"slug": "soho", "name": "Soho", "capacity": 85, "timezone": "Europe/London"},
+    {"slug": "chelsea", "name": "Chelsea", "capacity": 65, "timezone": "Europe/London"},
+)
+
+LOCATION_BY_SLUG: dict[str, dict[str, object]] = {str(item["slug"]): item for item in LOCATIONS}
+LOCATION_TIMEZONES: dict[str, str] = {
+    str(item["slug"]): str(item["timezone"]) for item in LOCATIONS
+}
+LOCATION_CAPACITY: dict[str, int] = {str(item["slug"]): int(item["capacity"]) for item in LOCATIONS}
+
+RESERVATION_SERVICES: tuple[str, ...] = ("lunch", "dinner")
+RESERVATION_FUTURE_DAYS = 14
+SUPPORTED_CURRENCY = "GBP"

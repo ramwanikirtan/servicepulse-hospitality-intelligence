@@ -1,0 +1,128 @@
+# ServicePulse decisions
+
+Short notes for choices where the PRD left room for interpretation. Each note
+records what was chosen and why, so it can be explained in a review.
+
+## Dates and demo clock
+
+- **`DEMO_DATE=2026-03-29`** is "today" everywhere (seed, pipeline, API,
+  tests). It is the Europe/London spring-forward day: clocks jump from 01:00 to
+  02:00 UTC, so the local day is 23 hours long. That makes daylight-saving
+  mistakes visible in tests instead of only in production.
+- **Orders run through yesterday.** `DEMO_DATE - 1` is the default Overview
+  date because it is the latest day with complete POS data. A pipeline run for
+  `DEMO_DATE` still syncs OpenTable (today + next 14 days), while Toast and
+  Google Ads return empty payloads for today.
+- **Business dates are Europe/London; timestamps are stored in UTC.** Each
+  location carries `Europe/London` as its timezone. A connector rejects an
+  order/reservation whose payload `business_date` does not match the London
+  date derived from its UTC timestamp.
+- **Revenue growth is N/A when the current date has no POS orders or the
+  prior-week revenue is zero.** This avoids a fake `-100%` on `DEMO_DATE`,
+  where orders have not happened yet. Alerts only fire on real comparisons.
+
+## Capacity, covers and rates
+
+- **Capacity is per service.** Each location's configured capacity is compared
+  with lunch covers and with dinner covers separately. Expected covers are the
+  summed party sizes of that date's non-cancelled reservations (`status !=
+  'cancelled'`), split into lunch and dinner.
+- **Refunds belong to the original order's business date.** Refunds are stored
+  in their own table with a foreign key to the order; the normalized refund
+  copies the order's `business_date`, even if the refund was processed a later
+  day.
+- **Group rates use summed numerators and denominators.** Group no-show rate is
+  total no-shows / total eligible reservations; group ROAS is total attributed
+  revenue / total spend. Location rates are never averaged.
+- **No-show rate** is no-shows / (seated + no-show) reservations. Cancelled
+  reservations are excluded from the denominator. A zero denominator returns
+  `N/A` (`null` in JSON), never `0`.
+- **Money is GBP, `NUMERIC(12,2)` / `Decimal`.** Net revenue = gross sales -
+  discounts - refunds, excluding tax and tips. Attributed marketing revenue is
+  kept separate from POS revenue.
+- **Ad rows are unique by provider + campaign ID + business date.** Campaign
+  IDs are unique per provider and belong to one location.
+
+## Pipeline behaviour
+
+- **One pipeline run at a time.** A `pipeline_locks` row named `pipeline` is
+  inserted with `ON CONFLICT DO NOTHING` and a TTL of 10 minutes. A manual or
+  scheduled run that cannot acquire it fails with `PipelineBusyError` (the API
+  will map that to HTTP 409 when the manual-sync endpoint is added).
+- **Each provider is its own transaction.** A connector failure rolls back that
+  provider's URLs for the date, writes a `failed` `sync_runs` row after retries,
+  and the pipeline continues with the other providers. A failed run keeps its
+  error message and attempt count; history is never deleted.
+- **Alerts are deduplicated by rule + scope + business date.** Re-running
+  updates the observed value and explanation but never touches
+  `acknowledged_at`. Alerts that stop triggering are not deleted in phase 1.
+- **A report is incomplete when a required source has no successful sync for
+  that date.** Required sources in phase 1 are `toast, opentable, google_ads`.
+  Phase 4 adds `resy` and `meta_ads`; QuickBooks is informational (expenses are
+  shown in sync history only), so it is not required for report freshness.
+- **Daily reports are deterministic templates.** No LLM calls. Each statement
+  stores its `metric_key`, optional numeric `metric_value`/unit and the text.
+- **Retry policy:** up to 3 attempts for network errors, 429 and 5xx; exponential
+  backoff from 0.25s (capped at 4s); `Retry-After` is respected when it is
+  larger than the exponential delay. Other 4xx responses and schema validation
+  errors fail immediately.
+- **Mock fault control:** `POST /control/faults` on the mock provider service
+  forces 429 or 500 for a provider. `times` is optional: omit it to fail every
+  request until `DELETE /control/faults` (live failure demo), or set it to make
+  the first N requests fail so a retry can recover.
+
+## Seed data path
+
+- **Fixtures live in the mock provider only.** `scripts/seed_data.py` generates
+  a deterministic dataset and POSTs it to the mock provider's
+  `/control/dataset`. It then backfills 90 days by calling the same pipeline
+  the app uses (HTTP -> connector -> validation -> upsert). Nothing writes
+  provider data directly to the database.
+- **Locations are configuration, not seed metrics.** The three locations
+  (Mayfair 120, Soho 85, Chelsea 65) are inserted by the initial Alembic
+  migration and used as foreign-key reference data.
+- **One intentional historical failure.** During seed backfill, Google Ads is
+  forced to return 500 for `DEMO_DATE - 7` (after which the fault is cleared),
+  leaving one failed connector run and an incomplete report for that date.
+- **Demo scenarios are deterministic:** Soho's no-show rate is above 5% in the
+  recent window (including yesterday); Chelsea's yesterday net revenue is
+  scaled to about 70% of the same weekday last week (more than 15% down);
+  Mayfair's today dinner covers exceed 120 while lunch stays below; Chelsea's
+  Google Ads ROAS is below 2.0.
+
+## CI and test infrastructure
+
+- **CI has four jobs:** backend tests on a PostgreSQL 16 service, migrations
+  against an empty PostgreSQL 16 database (`alembic upgrade head` then
+  `alembic check`), frontend checks (lint, typecheck, tests, build), and a
+  Docker Compose smoke test.
+- **PostgreSQL tests use `TEST_DATABASE_URL`.** When that variable is set,
+  `backend/tests/support.py` creates/drops the schema on PostgreSQL; otherwise
+  tests use in-memory SQLite so they stay fast on a laptop. CI sets it, so the
+  same suite runs against real PostgreSQL.
+- **The Compose smoke test uses `BACKFILL_DAYS=14`.** It only needs yesterday to
+  have data for the default overview check; 14 days includes the intentional
+  failed Google Ads date and keeps CI quick.
+- **Frontend tests use Vitest, jsdom and React Testing Library.** Tests import
+  `describe`/`it`/`expect` explicitly from `vitest`; `src/test/setup.ts` loads
+  jest-dom matchers and cleans up the DOM after each test.
+- **Model indexes match the migration.** `Order`, `Reservation` and
+  `AdPerformance` declare `index=True` on `location_id` so Alembic's autogenerate
+  check reports no drift against `0001_initial`.
+
+## Application and verification
+
+- **Frontend uses only API values.** Relative `/api/v1/...` URLs; Vite proxies
+  `/api` to the backend in dev, and nginx proxies `/api` to `backend:8000` in
+  Docker. No metrics are hardcoded in React.
+- **shadcn-style local components.** Button/Card/Badge primitives follow the
+  shadcn pattern (Tailwind + `cn`) without running the shadcn CLI generator.
+- **Phase 1 UI is the Overview page only.** Other sidebar destinations are
+  visibly marked as coming in later phases rather than linking to empty pages.
+- **SQLite is the fast test database; PostgreSQL is the runtime database.**
+  Models use portable SQLAlchemy types. Compose and `.env.example` target
+  PostgreSQL. Tests can optionally point at Postgres through `TEST_DATABASE_URL`.
+- **Docker runtime note:** the build machine used for phase 1 did not have
+  Docker installed, so compose files were validated by inspection and the stack
+  was exercised locally with the same services. Docker execution remains a
+  verification item for the user's environment.
