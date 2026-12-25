@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
 from app.core.config import get_settings
+from app.core.time import business_today
 from app.schemas.api import OverviewResponse
 from app.services.overview import UnknownLocationError, build_overview
 
@@ -20,14 +21,15 @@ def get_overview(
     db: Session = Depends(get_db),
 ) -> OverviewResponse:
     settings = get_settings()
-    target_date = business_date or (settings.demo_date - timedelta(days=1))
+    demo_date = business_today(settings)
+    target_date = business_date or (demo_date - timedelta(days=1))
     try:
         return build_overview(
             db,
             target_date,
             location_slug=location,
             settings=settings,
-            demo_date=settings.demo_date,
+            demo_date=demo_date,
         )
     except UnknownLocationError as exc:
         raise HTTPException(status_code=404, detail=f"Unknown location '{exc.args[0]}'") from exc

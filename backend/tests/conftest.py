@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from collections.abc import Generator
 
 import pytest
@@ -11,6 +12,11 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from support import dispose_test_engine, make_test_engine, make_test_settings
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    # Keep API tests deterministic when run locally without DEMO_DATE set.
+    os.environ.setdefault("DEMO_DATE", "2026-03-29")
 
 
 @pytest.fixture

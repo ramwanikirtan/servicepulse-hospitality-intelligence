@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 
 
 def get_zone(tz_name: str | None = None) -> ZoneInfo:
@@ -22,6 +22,27 @@ def ensure_utc(value: datetime) -> datetime:
 
 def business_date_for(value: datetime, tz_name: str | None = None) -> date:
     return ensure_utc(value).astimezone(get_zone(tz_name)).date()
+
+
+def business_today(
+    settings: Settings | None = None,
+    *,
+    now: datetime | None = None,
+) -> date:
+    """Return DEMO_DATE when configured, otherwise today's date in the business timezone."""
+    settings = settings or get_settings()
+    if settings.demo_date is not None:
+        return settings.demo_date
+    moment = ensure_utc(now) if now is not None else now_utc()
+    return moment.astimezone(get_zone(settings.timezone)).date()
+
+
+def default_business_date(
+    settings: Settings | None = None,
+    *,
+    now: datetime | None = None,
+) -> date:
+    return business_today(settings, now=now) - timedelta(days=1)
 
 
 def local_to_utc(

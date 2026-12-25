@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.core.time import ensure_utc
+from app.core.time import business_today, ensure_utc
 from app.models import DailyReport, Location, SyncRun
 from app.schemas.api import (
     ExpectedCovers,
@@ -16,6 +16,7 @@ from app.schemas.api import (
     OverviewResponse,
     TrendPoint,
 )
+from app.services.freshness import sync_freshness
 from app.services.metrics import (
     ads_for_date,
     expected_covers_for_date,
@@ -30,13 +31,7 @@ class UnknownLocationError(ValueError):
 
 
 def _freshness(session: Session, business_date: date, required_sources: list[str]) -> Freshness:
-    rows = session.execute(
-        select(SyncRun.provider)
-        .where(SyncRun.business_date == business_date, SyncRun.status == "success")
-        .distinct()
-    ).all()
-    successful = sorted({row[0] for row in rows})
-    missing = [source for source in required_sources if source not in successful]
+    successful, missing = sync_freshness(session, business_date, required_sources)
     return Freshness(
         business_date=business_date,
         required_sources=required_sources,
@@ -55,7 +50,7 @@ def build_overview(
     demo_date: date | None = None,
 ) -> OverviewResponse:
     settings = settings or get_settings()
-    demo_date = demo_date or settings.demo_date
+    demo_date = demo_date or business_today(settings)
 
     locations = list(session.scalars(select(Location).order_by(Location.id)))
     selected_location: Location | None = None

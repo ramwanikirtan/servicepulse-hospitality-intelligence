@@ -18,6 +18,7 @@ from app.models import (
     Reservation,
     SyncRun,
 )
+from app.pipelines.replay import find_unresolved_failures
 from app.pipelines.runner import PipelineBusyError
 from app.seeding.generator import generate_dataset
 from app.services.locks import (
@@ -660,3 +661,84 @@ def test_pipeline_lock_blocks_concurrent_run_and_expired_lock_is_reclaimed(
     }
     with Session(db_engine) as session:
         assert session.scalar(select(func.count(PipelineLock.name))) == 0
+
+
+@pytest.mark.parametrize("providers", [["resy"], []])
+def test_pipeline_provider_subset_rejects_unknown_or_empty_selection(
+    db_engine, mock_client: TestClient, test_settings, providers: list[str]
+) -> None:
+    assert mock_client.post("/control/dataset", json=_tiny_dataset()).status_code == 200
+    with pytest.raises(ValueError, match="unknown or empty provider selection"):
+        run_pipeline_for(
+            db_engine,
+            mock_client,
+            test_settings,
+            date(2026, 3, 28),
+            providers=providers,
+        )
+    with Session(db_engine) as session:
+        assert session.scalar(select(func.count(SyncRun.id))) == 0
+        assert session.scalar(select(func.count(PipelineLock.name))) == 0
+
+
+def test_pipeline_provider_subset_runs_only_requested_provider(
+    db_engine, mock_client: TestClient, test_settings
+) -> None:
+    assert mock_client.post("/control/dataset", json=_tiny_dataset()).status_code == 200
+    day = date(2026, 3, 28)
+    result = run_pipeline_for(
+        db_engine,
+        mock_client,
+        test_settings,
+        day,
+        providers=["google_ads", "google_ads"],
+    )
+    assert result.provider_statuses == {"google_ads": "success"}
+    assert result.report_status == "incomplete"
+    assert result.missing_sources == ["toast", "opentable"]
+    with Session(db_engine) as session:
+        runs = list(session.scalars(select(SyncRun)))
+        assert [(run.provider, run.status) for run in runs] == [("google_ads", "success")]
+        assert session.scalar(select(func.count(Order.id))) == 0
+        assert session.scalar(select(func.count(Reservation.id))) == 0
+        assert session.scalar(select(func.count(AdPerformance.id))) == 1
+        assert session.scalar(select(func.count(PipelineLock.name))) == 0
+
+
+def test_find_unresolved_failures_uses_latest_outcome(
+    db_engine, mock_client: TestClient, test_settings
+) -> None:
+    assert mock_client.post("/control/dataset", json=_tiny_dataset()).status_code == 200
+    day = date(2026, 3, 28)
+    assert (
+        mock_client.post(
+            "/control/faults", json={"provider": "google_ads", "status_code": 500}
+        ).status_code
+        == 200
+    )
+    failed = run_pipeline_for(db_engine, mock_client, test_settings, day)
+    assert failed.provider_statuses["google_ads"] == "failed"
+    with Session(db_engine) as session:
+        assert find_unresolved_failures(session) == {day: ["google_ads"]}
+
+    assert mock_client.delete("/control/faults").status_code == 200
+    healed = run_pipeline_for(
+        db_engine, mock_client, test_settings, day, providers=["google_ads"]
+    )
+    assert healed.provider_statuses == {"google_ads": "success"}
+    with Session(db_engine) as session:
+        assert find_unresolved_failures(session) == {}
+
+    assert (
+        mock_client.post(
+            "/control/faults", json={"provider": "google_ads", "status_code": 500}
+        ).status_code
+        == 200
+    )
+    failed_again = run_pipeline_for(
+        db_engine, mock_client, test_settings, day, providers=["google_ads"]
+    )
+    assert failed_again.provider_statuses == {"google_ads": "failed"}
+    with Session(db_engine) as session:
+        assert find_unresolved_failures(session) == {day: ["google_ads"]}
+    assert mock_client.delete("/control/faults").status_code == 200

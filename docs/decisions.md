@@ -5,10 +5,12 @@ records what was chosen and why, so it can be explained in a review.
 
 ## Dates and demo clock
 
-- **`DEMO_DATE=2026-03-29`** is "today" everywhere (seed, pipeline, API,
-  tests). It is the Europe/London spring-forward day: clocks jump from 01:00 to
-  02:00 UTC, so the local day is 23 hours long. That makes daylight-saving
-  mistakes visible in tests instead of only in production.
+- **`DEMO_DATE=2026-03-29`** is "today" wherever it is set (Compose,
+  `.env.example`, CI, tests). It is the Europe/London spring-forward day: clocks
+  jump from 01:00 to 02:00 UTC, so the local day is 23 hours long. That makes
+  daylight-saving mistakes visible in tests instead of only in production. When
+  `DEMO_DATE` is unset, "today" is the real date in `TIMEZONE` (Europe/London);
+  `Settings.demo_date` is therefore optional and defaults to `None`.
 - **Orders run through yesterday.** `DEMO_DATE - 1` is the default Overview
   date because it is the latest day with complete POS data. A pipeline run for
   `DEMO_DATE` still syncs OpenTable (today + next 14 days), while Toast and
@@ -56,10 +58,13 @@ records what was chosen and why, so it can be explained in a review.
 - **Alerts are deduplicated by rule + scope + business date.** Re-running
   updates the observed value and explanation but never touches
   `acknowledged_at`. Alerts that stop triggering are not deleted in phase 1.
-- **A report is incomplete when a required source has no successful sync for
-  that date.** Required sources in phase 1 are `toast, opentable, google_ads`.
-  Phase 4 adds `resy` and `meta_ads`; QuickBooks is informational (expenses are
-  shown in sync history only), so it is not required for report freshness.
+- **A report is incomplete when a required source's latest sync for that date
+  is not a success.** A missing source or a final failed run both count, even
+  if an earlier run that day succeeded; a later successful run (for example
+  through replay) heals it. Required sources in phase 1 are
+  `toast, opentable, google_ads`. Phase 4 adds `resy` and `meta_ads`; QuickBooks
+  is informational (expenses are shown in sync history only), so it is not
+  required for report freshness.
 - **Daily reports are deterministic templates.** No LLM calls. Each statement
   stores its `metric_key`, optional numeric `metric_value`/unit and the text.
 - **Retry policy:** up to 3 attempts for network errors, 429 and 5xx; exponential
@@ -124,5 +129,37 @@ records what was chosen and why, so it can be explained in a review.
   PostgreSQL. Tests can optionally point at Postgres through `TEST_DATABASE_URL`.
 - **Docker runtime note:** the build machine used for phase 1 did not have
   Docker installed, so compose files were validated by inspection and the stack
-  was exercised locally with the same services. Docker execution remains a
-  verification item for the user's environment.
+  was exercised locally with the same services. Docker Compose execution is now
+  verified by the CI `compose-smoke` job (including the `scheduler` service and
+  the CLI).
+
+## Scheduling and operations (Stage 2)
+
+- **The scheduler is a separate Compose service** (`scheduler`) built from the
+  backend image and running `python -m app.cli scheduler`. It uses a small
+  standard-library loop rather than adding APScheduler, and computes the next
+  run as 05:00 in `TIMEZONE` (Europe/London) using `zoneinfo`, so it stays at
+  05:00 local across DST changes.
+- **Scheduled runs process the day before "today".** Today is `DEMO_DATE` when
+  set, otherwise the current date in `TIMEZONE`. The scheduler writes
+  `trigger="schedule"`; the scheduler loop logs and skips a busy lock, and logs
+  other failures without stopping the loop.
+- **CLI commands:** `python -m app.cli run` (one run for the default business
+  date, `trigger="manual"`), `backfill --from ... --to ...` (inclusive range,
+  `trigger="backfill"`), `replay` (`trigger="replay"`) and `scheduler`. A
+  `run`, `backfill` or `replay` exits with code 1 if any provider failed, code 2
+  if the single-run lock is busy, and code 0 otherwise. A backfill continues
+  through all dates even when one provider fails, and a lock conflict stops it
+  (already committed dates stay committed; rerunning is idempotent).
+- **Replay targets only unresolved failures.** A failed `sync_runs` row is
+  unresolved when there is no later `success` row for the same provider and
+  business date. `replay` reruns only those providers for those dates, then
+  evaluates alerts and refreshes the daily report as a normal pipeline run
+  does. A repeated failure is recorded as another failed run; a success heals
+  the report status while keeping old failed history.
+- **Replay plugs into the same pipeline contract:** every date still takes the
+  `pipeline_locks` lock, respects bounded retries, writes per-provider sync
+  runs, and upserts by provider/external ID so reruns cannot duplicate rows.
+- **Seed script uses the same date helper.** With no `DEMO_DATE` and no
+  `--demo-date`, `scripts/seed_data.py` uses the real `TIMEZONE` date as "today"
+  instead of silently assuming 2026-03-29.

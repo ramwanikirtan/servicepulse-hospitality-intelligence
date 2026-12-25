@@ -16,6 +16,7 @@ if str(BACKEND) not in sys.path:
 
 from app.core.config import get_settings  # noqa: E402
 from app.core.db import get_session_factory  # noqa: E402
+from app.core.time import business_today  # noqa: E402
 from app.models import DailyReport, Order, Reservation  # noqa: E402
 from app.pipelines.runner import run_pipeline  # noqa: E402
 from app.seeding.generator import generate_dataset  # noqa: E402
@@ -114,7 +115,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     settings = get_settings()
-    demo_date = date.fromisoformat(args.demo_date) if args.demo_date else settings.demo_date
+    demo_date = date.fromisoformat(args.demo_date) if args.demo_date else business_today(settings)
     days = args.days if args.days is not None else settings.backfill_days
     base_url = args.base_url or settings.mock_base_url
     settings = settings.model_copy(update={"mock_base_url": base_url, "demo_date": demo_date})

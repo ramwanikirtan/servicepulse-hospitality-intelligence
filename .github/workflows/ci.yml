@@ -148,6 +148,11 @@ jobs:
             sleep 2
           done
 
+          echo "checking scheduler service, CLI run and replay"
+          docker compose ps --status running --services | grep -qx scheduler
+          docker compose exec -T backend python -m app.cli run
+          docker compose exec -T backend python -m app.cli replay
+
           for i in $(seq 1 30); do
             if curl -fsS http://localhost:3000/ > /dev/null; then
               echo "frontend ok"

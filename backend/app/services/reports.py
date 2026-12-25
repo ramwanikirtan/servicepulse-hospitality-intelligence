@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.time import now_utc
-from app.models import DailyReport, DailyReportStatement, SyncRun
+from app.models import DailyReport, DailyReportStatement
+from app.services.freshness import sync_freshness
 from app.services.metrics import expected_covers_for_date, growth_pct, sales_for_date
 
 
@@ -29,11 +30,9 @@ def refresh_daily_report(
 ) -> DailyReport:
     settings = settings or get_settings()
     required_sources = settings.required_source_list
-    runs = session.execute(
-        select(SyncRun.provider, SyncRun.status).where(SyncRun.business_date == business_date)
-    ).all()
-    successful_sources = sorted({provider for provider, status in runs if status == "success"})
-    missing_sources = [source for source in required_sources if source not in successful_sources]
+    successful_sources, missing_sources = sync_freshness(
+        session, business_date, required_sources
+    )
     status = "incomplete" if missing_sources else "complete"
 
     report = session.scalar(select(DailyReport).where(DailyReport.business_date == business_date))

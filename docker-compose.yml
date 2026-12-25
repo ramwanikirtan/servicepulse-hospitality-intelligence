@@ -78,6 +78,17 @@ services:
       start_period: 10s
     restart: unless-stopped
 
+  scheduler:
+    image: servicepulse-backend:local
+    command: ["python", "-m", "app.cli", "scheduler"]
+    environment: *backend-environment
+    depends_on:
+      backend:
+        condition: service_healthy
+      mock-providers:
+        condition: service_healthy
+    restart: unless-stopped
+
   seed:
     image: servicepulse-backend:local
     command: ["python", "/srv/servicepulse/scripts/seed_data.py"]

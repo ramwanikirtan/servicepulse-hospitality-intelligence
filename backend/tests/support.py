@@ -84,6 +84,7 @@ def run_pipeline_for(
     *,
     demo_date: date = DEMO_DATE,
     trigger: str = "test",
+    providers: list[str] | None = None,
 ) -> PipelineResult:
     with Session(engine, expire_on_commit=False) as session:
         return run_pipeline(
@@ -93,4 +94,5 @@ def run_pipeline_for(
             settings=settings,
             client=client,
             demo_date=demo_date,
+            providers=providers,
         )

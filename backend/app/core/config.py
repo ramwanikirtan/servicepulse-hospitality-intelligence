@@ -15,7 +15,7 @@ class Settings(BaseSettings):
 
     app_name: str = "ServicePulse"
     environment: str = "development"
-    demo_date: date = date(2026, 3, 29)
+    demo_date: date | None = None
     timezone: str = "Europe/London"
 
     database_url: str = "postgresql+psycopg://servicepulse:servicepulse@localhost:5432/servicepulse"
