@@ -358,3 +358,38 @@ def test_hourly_sales_use_london_local_hours_across_dst(
     assert by_hour[2]["net_revenue"] == Decimal("20.00")
     assert by_hour[23]["orders"] == 1
     assert by_hour[23]["net_revenue"] == Decimal("30.00")
+
+
+def test_hourly_sales_merge_the_repeated_autumn_hour(db_session: Session, test_settings) -> None:
+    """01:00 happens twice when clocks go back; both hours belong to local bucket 1."""
+    soho = db_session.scalar(select(Location).where(Location.slug == "soho"))
+    assert soho is not None
+    day = date(2026, 10, 25)
+    for index, placed_at in enumerate(
+        [
+            datetime(2026, 10, 24, 23, 30, tzinfo=UTC),  # 00:30 BST
+            datetime(2026, 10, 25, 0, 30, tzinfo=UTC),  # 01:30 BST
+            datetime(2026, 10, 25, 1, 30, tzinfo=UTC),  # 01:30 GMT
+        ]
+    ):
+        db_session.add(
+            Order(
+                provider="toast",
+                external_id=f"autumn-{index}",
+                location_id=soho.id,
+                business_date=day,
+                placed_at=placed_at,
+                service="dinner",
+                covers=1,
+                gross_sales=Decimal("10.00"),
+                food_sales=Decimal("6.00"),
+                beverage_sales=Decimal("4.00"),
+                status="completed",
+            )
+        )
+    db_session.commit()
+
+    buckets = hourly_sales_for_date(db_session, day, soho.id, test_settings)
+    orders_by_hour = {int(row["hour"]): row["orders"] for row in buckets if row["orders"]}
+    assert orders_by_hour == {0: 1, 1: 2}
+    assert buckets[1]["net_revenue"] == Decimal("20.00")

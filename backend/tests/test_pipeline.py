@@ -21,8 +21,10 @@ from app.models import (
 from app.pipelines.replay import find_unresolved_failures
 from app.pipelines.runner import PipelineBusyError
 from app.seeding.generator import generate_dataset
+from app.services.freshness import sync_freshness
 from app.services.locks import (
     ABANDONED_RUN_ERROR,
+    INTERRUPTED_RUN_ERROR,
     PIPELINE_LOCK_NAME,
     acquire_lock,
     release_lock,
@@ -773,6 +775,95 @@ def test_expired_lock_marks_only_matching_abandoned_runs_failed(db_engine) -> No
             assert unrelated.error_message is None
     finally:
         release_lock(db_engine, PIPELINE_LOCK_NAME, "recovery-run")
+
+
+class _ProcessDeath(BaseException):
+    """Not an Exception, so the pipeline's per-provider error handling cannot catch it."""
+
+
+def test_process_death_is_recovered_by_the_next_run(
+    db_engine, mock_client: TestClient, test_settings, monkeypatch
+) -> None:
+    assert mock_client.post("/control/dataset", json=_tiny_dataset()).status_code == 200
+    day = date(2026, 3, 28)
+
+    def die(*_args, **_kwargs):
+        raise _ProcessDeath
+
+    # A killed process never reaches release_lock, so the lock row stays behind.
+    with monkeypatch.context() as patch:
+        patch.setattr("app.pipelines.runner.release_lock", lambda *_args: None)
+        patch.setattr("app.connectors.opentable.OpenTableConnector.fetch", die)
+        with pytest.raises(_ProcessDeath):
+            run_pipeline_for(db_engine, mock_client, test_settings, day)
+
+    with Session(db_engine) as session:
+        lock = session.scalar(select(PipelineLock))
+        assert lock is not None
+        dead_group = lock.owner
+        dead_run = session.scalar(select(SyncRun).where(SyncRun.provider == "opentable"))
+        assert dead_run is not None
+        assert dead_run.run_group_id == dead_group
+        assert dead_run.status == "running"
+
+    with pytest.raises(PipelineBusyError):
+        run_pipeline_for(db_engine, mock_client, test_settings, day)
+
+    with Session(db_engine) as session:
+        lock = session.scalar(select(PipelineLock))
+        lock.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        session.commit()
+
+    recovered = run_pipeline_for(db_engine, mock_client, test_settings, day)
+    assert set(recovered.provider_statuses.values()) == {"success"}
+    assert recovered.report_status == "complete"
+    with Session(db_engine) as session:
+        dead_runs = {
+            run.provider: run
+            for run in session.scalars(select(SyncRun).where(SyncRun.run_group_id == dead_group))
+        }
+        assert dead_runs["toast"].status == "success"
+        assert dead_runs["opentable"].status == "failed"
+        assert dead_runs["opentable"].error_message == ABANDONED_RUN_ERROR
+        assert dead_runs["opentable"].finished_at is not None
+        assert session.scalar(select(func.count(PipelineLock.name))) == 0
+
+
+def test_interrupted_run_is_marked_failed_when_its_lock_is_released(
+    db_engine, mock_client: TestClient, test_settings, monkeypatch
+) -> None:
+    assert mock_client.post("/control/dataset", json=_tiny_dataset()).status_code == 200
+
+    def interrupt(*_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("app.connectors.toast.ToastConnector.fetch", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        run_pipeline_for(db_engine, mock_client, test_settings, date(2026, 3, 28))
+    with Session(db_engine) as session:
+        run = session.scalar(select(SyncRun))
+        assert run is not None
+        assert run.status == "failed"
+        assert run.error_message == INTERRUPTED_RUN_ERROR
+        assert session.scalar(select(func.count(PipelineLock.name))) == 0
+
+
+def test_running_sync_does_not_hide_the_last_finished_outcome(db_engine) -> None:
+    day = date(2026, 3, 28)
+    with Session(db_engine) as session:
+        for status in ("success", "running"):
+            session.add(
+                SyncRun(
+                    run_group_id=status,
+                    provider="toast",
+                    business_date=day,
+                    trigger="test",
+                    status=status,
+                    started_at=datetime.now(UTC),
+                )
+            )
+            session.flush()
+        assert sync_freshness(session, day, ["toast"]) == (["toast"], [])
 
 
 @pytest.mark.parametrize("providers", [["resy"], []])

@@ -11,6 +11,7 @@ from app.models import PipelineLock, SyncRun
 
 PIPELINE_LOCK_NAME = "pipeline"
 ABANDONED_RUN_ERROR = "Abandoned: pipeline lock expired before the run completed"
+INTERRUPTED_RUN_ERROR = "Interrupted: the run stopped before this provider completed"
 
 _INSERT_LOCK = text(
     "INSERT INTO pipeline_locks (name, owner, acquired_at, expires_at) "
@@ -31,7 +32,9 @@ def acquire_lock(bind: Engine, name: str, owner: str, ttl_seconds: int) -> bool:
             )
         )
         if expired and name == PIPELINE_LOCK_NAME:
-            _mark_abandoned_runs(session, [lock.owner for lock in expired], now)
+            _fail_running_syncs(
+                session, [lock.owner for lock in expired], now, ABANDONED_RUN_ERROR
+            )
         session.execute(
             delete(PipelineLock)
             .where(PipelineLock.name == name, PipelineLock.expires_at <= now)
@@ -50,7 +53,9 @@ def acquire_lock(bind: Engine, name: str, owner: str, ttl_seconds: int) -> bool:
         return result.rowcount == 1
 
 
-def _mark_abandoned_runs(session: Session, owners: list[str], finished_at: datetime) -> None:
+def _fail_running_syncs(
+    session: Session, owners: list[str], finished_at: datetime, error_message: str
+) -> None:
     runs = list(
         session.scalars(
             select(SyncRun).where(
@@ -64,11 +69,14 @@ def _mark_abandoned_runs(session: Session, owners: list[str], finished_at: datet
         run.duration_ms = max(
             0, int((finished_at - ensure_utc(run.started_at)).total_seconds() * 1000)
         )
-        run.error_message = ABANDONED_RUN_ERROR
+        run.error_message = error_message
 
 
 def release_lock(bind: Engine, name: str, owner: str) -> None:
     with Session(bind=bind) as session:
+        if name == PIPELINE_LOCK_NAME:
+            # Normal runs finish every row first; this only catches Ctrl+C and similar.
+            _fail_running_syncs(session, [owner], now_utc(), INTERRUPTED_RUN_ERROR)
         session.execute(
             delete(PipelineLock).where(PipelineLock.name == name, PipelineLock.owner == owner)
         )

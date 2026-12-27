@@ -180,7 +180,8 @@ records what was chosen and why, so it can be explained in a review.
   local hour of `placed_at` in `TIMEZONE` (Europe/London); the daily trend
   covers the selected date and the previous 13 days. The spring-forward
   DST day is covered by tests showing 00:30 UTC in hour 0 and 01:30 UTC in
-  hour 2, with hour 1 absent.
+  hour 2, with hour 1 absent. In autumn 01:00 happens twice, and both hours are
+  added to the hour-1 bucket, so the hourly total still equals the day total.
 - **Reports are group-level.** `/reports/daily` is filtered by date only, not
   location, and returns 404 until a report exists. `POST /reports/generate`
   refreshes that date idempotently using the same deterministic template builder
@@ -236,3 +237,15 @@ records what was chosen and why, so it can be explained in a review.
   untouched. The expired lock is then removed and the new owner attempts the
   atomic insert. If the new insert loses a race, the other run still owns the
   lock and the newly marked failures remain accurate history.
+- **Each provider's `running` row is committed before fetching starts.** Without
+  that commit a killed process would roll the row back and leave nothing to mark
+  as failed. The same row is then updated to `success` or `failed`. If a run is
+  interrupted but still releases its lock (Ctrl+C), `release_lock` marks its
+  unfinished rows as failed straight away. Freshness ignores `running` rows, so a
+  re-sync in progress does not make existing data look stale.
+- **Alert rules are strict comparisons.** Exactly 15% down, exactly 5% no-shows,
+  exactly 2.0 ROAS or exactly full capacity does not trigger. `test_alerts.py`
+  checks each rule at and just past its threshold; `test_pipeline.py` checks that
+  the demo dataset triggers all five: Chelsea revenue decline and marketing
+  inefficiency and Soho no-shows (yesterday), Mayfair dinner pressure
+  (`DEMO_DATE`), and the Google Ads failure (`DEMO_DATE - 7`).

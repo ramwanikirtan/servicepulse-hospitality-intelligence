@@ -115,6 +115,9 @@ def run_pipeline(
                 started_at=started,
             )
             session.add(run)
+            # Commit before fetching so a crash leaves a visible "running" row that
+            # acquire_lock can mark as failed once the lock expires.
+            session.commit()
             try:
                 fetch_result = connector.fetch(
                     business_date, include_future=(business_date == demo_date)
@@ -134,23 +137,14 @@ def run_pipeline(
             except Exception as exc:  # one provider must not stop the others
                 session.rollback()
                 finished = now_utc()
-                session.add(
-                    SyncRun(
-                        run_group_id=run_group_id,
-                        provider=provider,
-                        business_date=business_date,
-                        trigger=trigger,
-                        status="failed",
-                        started_at=started,
-                        finished_at=finished,
-                        duration_ms=max(0, int((finished - started).total_seconds() * 1000)),
-                        records_fetched=0,
-                        records_upserted=0,
-                        pages_fetched=0,
-                        attempts=int(getattr(exc, "attempts", 0) or 0),
-                        error_message=str(exc)[:2000],
-                    )
-                )
+                run.status = "failed"
+                run.finished_at = finished
+                run.duration_ms = max(0, int((finished - started).total_seconds() * 1000))
+                run.records_fetched = 0
+                run.records_upserted = 0
+                run.pages_fetched = 0
+                run.attempts = int(getattr(exc, "attempts", 0) or 0)
+                run.error_message = str(exc)[:2000]
                 session.commit()
                 statuses[provider] = "failed"
 

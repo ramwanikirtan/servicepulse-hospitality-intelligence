@@ -31,3 +31,6 @@ Thumbs.db
 
 # Local task checklist (not part of the public repo)
 docs/TASKS.md
+
+# Local agent notes (not part of the public repo)
+CLAUDE.md
