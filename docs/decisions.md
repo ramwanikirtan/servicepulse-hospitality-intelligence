@@ -1,6 +1,6 @@
 # ServicePulse decisions
 
-Short notes for choices where the PRD left room for interpretation. Each note
+Short notes for choices where the requirements left room for interpretation. Each note
 records what was chosen and why, so it can be explained in a review.
 
 ## Dates and demo clock
