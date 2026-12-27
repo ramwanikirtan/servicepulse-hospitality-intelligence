@@ -47,6 +47,8 @@ def toast_payload(**overrides: Any) -> dict[str, Any]:
         "service": "lunch",
         "covers": 4,
         "gross_sales": "120.00",
+        "food_sales": "80.00",
+        "beverage_sales": "40.00",
         "discounts": "10.00",
         "tax": "24.00",
         "tips": "6.00",
@@ -105,6 +107,8 @@ def test_toast_normalizes_order_and_refund() -> None:
     assert record.location_slug == "soho"
     assert record.business_date == date(2026, 3, 28)
     assert record.gross_sales == Decimal("120.00")
+    assert record.food_sales == Decimal("80.00")
+    assert record.beverage_sales == Decimal("40.00")
     assert len(record.refunds) == 1
     assert record.refunds[0].amount == Decimal("20.00")
     assert record.refunds[0].refunded_at.isoformat() == "2026-03-29T09:00:00+00:00"
@@ -135,6 +139,12 @@ def test_toast_dst_conversion_accepts_next_london_day() -> None:
         ),
         ({"placed_at": "2026-03-28T12:15:00"}, "must include a timezone"),
         ({"gross_sales": "12.345"}, "invalid"),
+        (
+            {"food_sales": "70.00", "beverage_sales": "40.00"},
+            "must equal gross_sales",
+        ),
+        ({"food_sales": "-1.00", "beverage_sales": "121.00"}, "invalid"),
+        ({"food_sales": "130.00", "beverage_sales": "-10.00"}, "invalid"),
         ({"service": "brunch"}, "invalid"),
         ({"covers": 0}, "invalid"),
         ({"extra_field": "nope"}, "invalid"),
@@ -146,6 +156,17 @@ def test_toast_validation_rejections(overrides: dict[str, Any], message: str) ->
     )
     with pytest.raises(PayloadValidationError, match=message):
         connector.normalize(toast_payload(**overrides))
+
+
+@pytest.mark.parametrize("missing_field", ["food_sales", "beverage_sales"])
+def test_toast_rejects_missing_food_or_beverage_sales(missing_field: str) -> None:
+    connector = ToastConnector(
+        make_client(lambda request: httpx.Response(500)), "http://mock", make_settings()
+    )
+    payload = toast_payload()
+    payload.pop(missing_field)
+    with pytest.raises(PayloadValidationError, match=f"invalid at {missing_field}"):
+        connector.normalize(payload)
 
 
 def test_toast_normalizer_rejects_duplicate_refund_ids_and_missing_timezone() -> None:

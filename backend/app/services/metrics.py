@@ -37,6 +37,8 @@ class SalesAggregate:
     refunds: Decimal
     covers: int
     order_count: int
+    food_sales: Decimal | None = None
+    beverage_sales: Decimal | None = None
 
     @property
     def net_revenue(self) -> Decimal:
@@ -80,21 +82,36 @@ def sales_for_date(
     rows = session.execute(stmt).all()
 
     gross = ZERO
+    food = ZERO
+    beverage = ZERO
     discounts = ZERO
     refunds = ZERO
     covers = 0
+    food_known = True
+    beverage_known = True
     for order, refund_total in rows:
         gross += to_decimal(order.gross_sales)
+        if order.food_sales is None:
+            food_known = False
+        else:
+            food += to_decimal(order.food_sales)
+        if order.beverage_sales is None:
+            beverage_known = False
+        else:
+            beverage += to_decimal(order.beverage_sales)
         discounts += to_decimal(order.discounts)
         refunds += to_decimal(refund_total)
         covers += int(order.covers)
+    has_orders = bool(rows)
     return SalesAggregate(
-        has_orders=bool(rows),
+        has_orders=has_orders,
         gross_sales=rounded(gross),
         discounts=rounded(discounts),
         refunds=rounded(refunds),
         covers=covers,
         order_count=len(rows),
+        food_sales=rounded(food) if has_orders and food_known else None,
+        beverage_sales=rounded(beverage) if has_orders and beverage_known else None,
     )
 
 
@@ -231,6 +248,10 @@ def sales_by_service_for_date(
         select(
             Order.service,
             func.sum(Order.gross_sales),
+            func.sum(Order.food_sales),
+            func.sum(Order.beverage_sales),
+            func.count(Order.food_sales),
+            func.count(Order.beverage_sales),
             func.sum(Order.discounts),
             func.coalesce(func.sum(refund_subquery.c.refund_total), 0),
             func.count(Order.id),
@@ -243,14 +264,34 @@ def sales_by_service_for_date(
     if location_id is not None:
         stmt = stmt.where(Order.location_id == location_id)
     groups: dict[str, SalesAggregate] = {}
-    for service, gross, discounts, refunds, count, covers in session.execute(stmt).all():
+    for (
+        service,
+        gross,
+        food,
+        beverage,
+        food_count,
+        beverage_count,
+        discounts,
+        refunds,
+        count,
+        covers,
+    ) in session.execute(stmt).all():
+        order_count = int(count)
         groups[str(service)] = SalesAggregate(
             has_orders=True,
             gross_sales=rounded(to_decimal(gross)),
             discounts=rounded(to_decimal(discounts)),
             refunds=rounded(to_decimal(refunds)),
             covers=int(covers or 0),
-            order_count=int(count),
+            order_count=order_count,
+            food_sales=(
+                rounded(to_decimal(food)) if int(food_count or 0) == order_count else None
+            ),
+            beverage_sales=(
+                rounded(to_decimal(beverage))
+                if int(beverage_count or 0) == order_count
+                else None
+            ),
         )
     return groups
 
@@ -275,6 +316,8 @@ def hourly_sales_for_date(
         select(
             Order.placed_at,
             Order.gross_sales,
+            Order.food_sales,
+            Order.beverage_sales,
             Order.discounts,
             Order.covers,
             refund_subquery.c.refund_total,
@@ -291,18 +334,38 @@ def hourly_sales_for_date(
             "orders": 0,
             "covers": 0,
             "gross_sales": ZERO,
+            "food_sales": ZERO,
+            "beverage_sales": ZERO,
+            "food_known": True,
+            "beverage_known": True,
             "discounts": ZERO,
             "refunds": ZERO,
             "net_revenue": ZERO,
         }
         for hour in range(24)
     }
-    for placed_at, gross, discounts, covers, refund_total in session.execute(stmt).all():
+    for (
+        placed_at,
+        gross,
+        food,
+        beverage,
+        discounts,
+        covers,
+        refund_total,
+    ) in session.execute(stmt).all():
         hour = ensure_utc(placed_at).astimezone(zone).hour
         bucket = buckets[hour]
         bucket["orders"] = int(bucket["orders"]) + 1
         bucket["covers"] = int(bucket["covers"]) + int(covers or 0)
         bucket["gross_sales"] = to_decimal(bucket["gross_sales"]) + to_decimal(gross)
+        if food is None:
+            bucket["food_known"] = False
+        else:
+            bucket["food_sales"] = to_decimal(bucket["food_sales"]) + to_decimal(food)
+        if beverage is None:
+            bucket["beverage_known"] = False
+        else:
+            bucket["beverage_sales"] = to_decimal(bucket["beverage_sales"]) + to_decimal(beverage)
         bucket["discounts"] = to_decimal(bucket["discounts"]) + to_decimal(discounts)
         bucket["refunds"] = to_decimal(bucket["refunds"]) + to_decimal(refund_total)
         bucket["net_revenue"] = (
@@ -318,6 +381,16 @@ def hourly_sales_for_date(
             "orders": bucket["orders"],
             "covers": bucket["covers"] if bucket["orders"] else None,
             "gross_sales": rounded(to_decimal(bucket["gross_sales"])) if bucket["orders"] else None,
+            "food_sales": (
+                rounded(to_decimal(bucket["food_sales"]))
+                if bucket["orders"] and bucket["food_known"]
+                else None
+            ),
+            "beverage_sales": (
+                rounded(to_decimal(bucket["beverage_sales"]))
+                if bucket["orders"] and bucket["beverage_known"]
+                else None
+            ),
             "discounts": rounded(to_decimal(bucket["discounts"])) if bucket["orders"] else None,
             "refunds": rounded(to_decimal(bucket["refunds"])) if bucket["orders"] else None,
             "net_revenue": rounded(to_decimal(bucket["net_revenue"])) if bucket["orders"] else None,

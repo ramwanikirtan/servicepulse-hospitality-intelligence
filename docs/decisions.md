@@ -173,11 +173,14 @@ records what was chosen and why, so it can be explained in a review.
   London date) and accept an explicit `business_date` filter. Revenue,
   reservations, marketing and alerts also accept a `location` slug; an unknown
   slug returns 404. Overview and locations keep their existing behavior.
-- **Revenue uses a lunch/dinner service split, not food versus beverage.** The
-  current order model only records `service` and has no item or beverage line
-  data, so the API exposes `service_split` for lunch and dinner and does not
-  invent a food/beverage metric. Hourly revenue is bucketed by `placed_at` in
-  `TIMEZONE`; the daily trend covers the selected date and the previous 13 days.
+- **Revenue exposes both the lunch/dinner service split and food versus beverage
+  sales.** Orders carry `food_sales` and `beverage_sales` alongside gross sales,
+  so `GET /api/v1/revenue` returns the split in its summary, service split,
+  hourly buckets and location breakdown. Hourly revenue is bucketed by the
+  local hour of `placed_at` in `TIMEZONE` (Europe/London); the daily trend
+  covers the selected date and the previous 13 days. The spring-forward
+  DST day is covered by tests showing 00:30 UTC in hour 0 and 01:30 UTC in
+  hour 2, with hour 1 absent.
 - **Reports are group-level.** `/reports/daily` is filtered by date only, not
   location, and returns 404 until a report exists. `POST /reports/generate`
   refreshes that date idempotently using the same deterministic template builder
@@ -206,3 +209,30 @@ records what was chosen and why, so it can be explained in a review.
   or crash after the 202 response can lose the accepted run; there is no durable
   retry queue, and the lock TTL is the recovery bound. A restart can leave the
   run to be retried with another POST or the CLI.
+
+## Hardening: food/beverage sales and abandoned runs
+
+- **Food and beverage amounts are required on new Toast orders.** The Toast
+  payload requires `food_sales` and `beverage_sales`, each a non-negative
+  two-decimal amount, and validates that `food_sales + beverage_sales` equals
+  `gross_sales` exactly in `Decimal` arithmetic. A missing, negative or
+  mismatched amount is rejected by connector validation; it is never defaulted
+  to zero. The deterministic generator splits every generated order the same
+  way, including Chelsea's scaled revenue-dip orders.
+- **Migration `0002_food_beverage` adds nullable columns and does not backfill.**
+  Existing orders predate split reporting and there is no trustworthy source
+  for their food/beverage mix, so their two columns remain `NULL` rather than
+  being invented. A later pipeline sync of those dates overwrites the row with
+  validated provider values. Until then, revenue aggregates return `null` for
+  food or beverage whenever no orders exist or any contributing order is
+  unknown; partial sums are never presented as complete totals.
+- **Expired locks recover abandoned running syncs.** When `acquire_lock`
+  reclaims a `pipeline` lock whose `expires_at` is at or before the current
+  time, it marks only `SyncRun` rows with that expired lock owner's
+  `run_group_id` and `status = "running"` as `failed`, setting `finished_at`,
+  `duration_ms` and the error
+  `Abandoned: pipeline lock expired before the run completed`. Completed runs
+  with the same owner, and running runs belonging to other groups, are left
+  untouched. The expired lock is then removed and the new owner attempts the
+  atomic insert. If the new insert loses a race, the other run still owns the
+  lock and the newly marked failures remain accurate history.

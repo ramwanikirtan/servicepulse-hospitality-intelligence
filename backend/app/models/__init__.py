@@ -48,6 +48,8 @@ class Order(Base):
     service: Mapped[str] = mapped_column(String(16), nullable=False)
     covers: Mapped[int] = mapped_column(Integer, nullable=False)
     gross_sales: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    food_sales: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    beverage_sales: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     discounts: Mapped[Decimal] = mapped_column(
         Numeric(12, 2), nullable=False, default=Decimal("0.00")
     )

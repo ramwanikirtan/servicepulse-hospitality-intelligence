@@ -38,9 +38,10 @@ Interactive OpenAPI docs are available at `/docs`.
 Read endpoints:
 
 - `GET /health`, `GET /api/v1/overview`, `GET /api/v1/locations`
-- `GET /api/v1/revenue` — daily summary, 24 hourly buckets, lunch/dinner
-  `service_split`, location breakdown and a 14-day trend (no food-versus-beverage
-  metric because the order model has only lunch/dinner service)
+- `GET /api/v1/revenue` — daily summary, food and beverage sales, 24 hourly
+  buckets, lunch/dinner `service_split`, location breakdown and a 14-day trend.
+  Food/beverage values are `null` for orders synced before those fields existed
+  until the date is re-synced.
 - `GET /api/v1/reservations` — covers, statuses, services, time slots, sources,
   no-show and cancellation rates
 - `GET /api/v1/marketing` — spend, attributed revenue, ROAS, CPC, clicks,

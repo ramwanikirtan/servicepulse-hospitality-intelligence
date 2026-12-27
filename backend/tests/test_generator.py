@@ -44,6 +44,20 @@ def test_dataset_is_deterministic() -> None:
     assert generate_dataset(DEMO_DATE, days=14) == generate_dataset(DEMO_DATE, days=14)
 
 
+def test_every_generated_order_splits_food_and_beverage_exactly() -> None:
+    orders = generate_dataset(DEMO_DATE)["toast"]["orders"]
+    assert orders
+    for order in orders:
+        gross = Decimal(order["gross_sales"])
+        food = Decimal(order["food_sales"])
+        beverage = Decimal(order["beverage_sales"])
+        assert food >= 0
+        assert beverage >= 0
+        assert food + beverage == gross
+    assert any(Decimal(order["food_sales"]) > 0 for order in orders)
+    assert any(Decimal(order["beverage_sales"]) > 0 for order in orders)
+
+
 def test_demo_scenarios_trigger_in_raw_dataset() -> None:
     dataset = generate_dataset(DEMO_DATE)
     orders = dataset["toast"]["orders"]

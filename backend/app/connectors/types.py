@@ -22,6 +22,8 @@ class NormalizedOrder:
     service: str
     covers: int
     gross_sales: Decimal
+    food_sales: Decimal
+    beverage_sales: Decimal
     discounts: Decimal
     tax: Decimal
     tips: Decimal

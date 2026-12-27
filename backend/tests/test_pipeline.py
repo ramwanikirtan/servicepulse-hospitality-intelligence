@@ -22,6 +22,7 @@ from app.pipelines.replay import find_unresolved_failures
 from app.pipelines.runner import PipelineBusyError
 from app.seeding.generator import generate_dataset
 from app.services.locks import (
+    ABANDONED_RUN_ERROR,
     PIPELINE_LOCK_NAME,
     acquire_lock,
     release_lock,
@@ -58,6 +59,8 @@ def _tiny_dataset() -> dict:
                     "service": "lunch",
                     "covers": 4,
                     "gross_sales": "100.00",
+                    "food_sales": "70.00",
+                    "beverage_sales": "30.00",
                     "discounts": "10.00",
                     "tax": "20.00",
                     "tips": "5.00",
@@ -436,6 +439,30 @@ def test_demo_data_alerts_and_overview_rules(backfilled) -> None:
         session.close()
 
 
+@pytest.mark.parametrize(
+    ("rule_key", "scope_key", "business_date"),
+    [
+        ("revenue_decline", "chelsea", YESTERDAY),
+        ("high_no_show_rate", "soho", YESTERDAY),
+        ("reservation_pressure", "mayfair", DEMO_DATE),
+        ("marketing_inefficiency", "chelsea", YESTERDAY),
+        ("integration_failure", "google_ads", FAULT_DATE),
+    ],
+)
+def test_demo_dataset_triggers_each_alert_rule(
+    backfilled, rule_key: str, scope_key: str, business_date: date
+) -> None:
+    with Session(backfilled.engine) as session:
+        alert = session.scalar(
+            select(Alert).where(
+                Alert.rule_key == rule_key,
+                Alert.scope_key == scope_key,
+                Alert.business_date == business_date,
+            )
+        )
+        assert alert is not None
+
+
 def test_refunds_use_original_business_date_and_rerun_is_idempotent(
     db_engine, mock_client: TestClient, test_settings
 ) -> None:
@@ -504,6 +531,8 @@ def test_refunds_use_original_business_date_and_rerun_is_idempotent(
         order = session.scalar(select(Order))
         assert order is not None
         assert order.gross_sales == Decimal("100.00")
+        assert order.food_sales == Decimal("70.00")
+        assert order.beverage_sales == Decimal("30.00")
         refund = session.scalar(select(Refund))
         assert refund is not None
         assert refund.business_date == date(2026, 3, 28)
@@ -661,6 +690,89 @@ def test_pipeline_lock_blocks_concurrent_run_and_expired_lock_is_reclaimed(
     }
     with Session(db_engine) as session:
         assert session.scalar(select(func.count(PipelineLock.name))) == 0
+
+
+def test_expired_lock_marks_only_matching_abandoned_runs_failed(db_engine) -> None:
+    day = date(2026, 3, 28)
+    now = datetime.now(UTC)
+    with Session(db_engine) as session:
+        session.add(
+            PipelineLock(
+                name=PIPELINE_LOCK_NAME,
+                owner="abandoned-run",
+                acquired_at=now - timedelta(seconds=120),
+                expires_at=now - timedelta(seconds=60),
+            )
+        )
+        session.add_all(
+            [
+                SyncRun(
+                    run_group_id="abandoned-run",
+                    provider="toast",
+                    business_date=day,
+                    trigger="test",
+                    status="running",
+                    started_at=now - timedelta(seconds=100),
+                ),
+                SyncRun(
+                    run_group_id="abandoned-run",
+                    provider="opentable",
+                    business_date=day,
+                    trigger="test",
+                    status="success",
+                    started_at=now - timedelta(seconds=100),
+                    finished_at=now - timedelta(seconds=90),
+                ),
+                SyncRun(
+                    run_group_id="unrelated-run",
+                    provider="toast",
+                    business_date=day,
+                    trigger="test",
+                    status="running",
+                    started_at=now,
+                ),
+            ]
+        )
+        session.commit()
+
+    assert acquire_lock(db_engine, PIPELINE_LOCK_NAME, "recovery-run", 600) is True
+    try:
+        with Session(db_engine) as session:
+            lock = session.scalar(
+                select(PipelineLock).where(PipelineLock.name == PIPELINE_LOCK_NAME)
+            )
+            assert lock is not None
+            assert lock.owner == "recovery-run"
+
+            abandoned = session.scalar(
+                select(SyncRun).where(
+                    SyncRun.run_group_id == "abandoned-run", SyncRun.provider == "toast"
+                )
+            )
+            assert abandoned is not None
+            assert abandoned.status == "failed"
+            assert abandoned.finished_at is not None
+            assert abandoned.duration_ms is not None and abandoned.duration_ms > 0
+            assert abandoned.error_message == ABANDONED_RUN_ERROR
+
+            completed = session.scalar(
+                select(SyncRun).where(
+                    SyncRun.run_group_id == "abandoned-run", SyncRun.provider == "opentable"
+                )
+            )
+            assert completed is not None
+            assert completed.status == "success"
+            assert completed.error_message is None
+
+            unrelated = session.scalar(
+                select(SyncRun).where(SyncRun.run_group_id == "unrelated-run")
+            )
+            assert unrelated is not None
+            assert unrelated.status == "running"
+            assert unrelated.finished_at is None
+            assert unrelated.error_message is None
+    finally:
+        release_lock(db_engine, PIPELINE_LOCK_NAME, "recovery-run")
 
 
 @pytest.mark.parametrize("providers", [["resy"], []])

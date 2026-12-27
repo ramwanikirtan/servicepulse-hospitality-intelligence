@@ -11,7 +11,9 @@ from app.services.metrics import (
     ads_for_date,
     expected_covers_for_date,
     growth_pct,
+    hourly_sales_for_date,
     reservation_summary_for_date,
+    sales_by_service_for_date,
     sales_for_date,
 )
 from sqlalchemy import select
@@ -99,6 +101,8 @@ def test_metric_queries_use_db_values(db_session: Session) -> None:
         service="lunch",
         covers=4,
         gross_sales=Decimal("120.00"),
+        food_sales=Decimal("80.00"),
+        beverage_sales=Decimal("40.00"),
         discounts=Decimal("10.00"),
         tax=Decimal("22.00"),
         tips=Decimal("5.00"),
@@ -113,6 +117,8 @@ def test_metric_queries_use_db_values(db_session: Session) -> None:
         service="dinner",
         covers=2,
         gross_sales=Decimal("80.00"),
+        food_sales=Decimal("50.00"),
+        beverage_sales=Decimal("30.00"),
         discounts=Decimal("0.00"),
         tax=Decimal("16.00"),
         tips=Decimal("0.00"),
@@ -206,12 +212,27 @@ def test_metric_queries_use_db_values(db_session: Session) -> None:
 
     sales = sales_for_date(db_session, day, mayfair.id)
     assert sales.gross_sales == Decimal("200.00")
+    assert sales.food_sales == Decimal("130.00")
+    assert sales.beverage_sales == Decimal("70.00")
     assert sales.discounts == Decimal("10.00")
     assert sales.refunds == Decimal("25.00")
     assert sales.net_revenue == Decimal("165.00")
     assert sales.covers == 6
     assert sales.order_count == 2
     assert sales.avg_spend_per_guest == Decimal("27.50")
+
+    by_service = sales_by_service_for_date(db_session, day, mayfair.id)
+    assert by_service["lunch"].food_sales == Decimal("80.00")
+    assert by_service["lunch"].beverage_sales == Decimal("40.00")
+    assert by_service["dinner"].food_sales == Decimal("50.00")
+    assert by_service["dinner"].beverage_sales == Decimal("30.00")
+
+    buckets = hourly_sales_for_date(db_session, day, mayfair.id)
+    assert len(buckets) == 24
+    lunch_hour = buckets[12]
+    assert lunch_hour["orders"] == 2
+    assert lunch_hour["food_sales"] == Decimal("130.00")
+    assert lunch_hour["beverage_sales"] == Decimal("70.00")
 
     reservations = reservation_summary_for_date(db_session, day, mayfair.id)
     assert reservations.total == 4
@@ -229,3 +250,111 @@ def test_metric_queries_use_db_values(db_session: Session) -> None:
     assert ads.attributed_revenue == Decimal("250.00")
     assert ads.roas == Decimal("1.6667")
     assert ads.cpc == Decimal("2.14")
+
+
+def test_food_beverage_unknown_for_legacy_or_mixed_orders(db_session: Session) -> None:
+    mayfair = db_session.scalar(select(Location).where(Location.slug == "mayfair"))
+    assert mayfair is not None
+    day = date(2026, 3, 27)
+    placed = datetime(2026, 3, 27, 12, 0, tzinfo=UTC)
+    db_session.add_all(
+        [
+            Order(
+                provider="toast",
+                external_id="legacy-1",
+                location_id=mayfair.id,
+                business_date=day,
+                placed_at=placed,
+                service="lunch",
+                covers=2,
+                gross_sales=Decimal("100.00"),
+                discounts=Decimal("0.00"),
+                tax=Decimal("20.00"),
+                tips=Decimal("0.00"),
+                status="completed",
+            ),
+            Order(
+                provider="toast",
+                external_id="known-1",
+                location_id=mayfair.id,
+                business_date=day,
+                placed_at=placed,
+                service="lunch",
+                covers=1,
+                gross_sales=Decimal("50.00"),
+                food_sales=Decimal("30.00"),
+                beverage_sales=Decimal("20.00"),
+                discounts=Decimal("0.00"),
+                tax=Decimal("10.00"),
+                tips=Decimal("0.00"),
+                status="completed",
+            ),
+        ]
+    )
+    db_session.commit()
+
+    sales = sales_for_date(db_session, day, mayfair.id)
+    assert sales.gross_sales == Decimal("150.00")
+    assert sales.food_sales is None
+    assert sales.beverage_sales is None
+
+    lunch = sales_by_service_for_date(db_session, day, mayfair.id)["lunch"]
+    assert lunch.food_sales is None
+    assert lunch.beverage_sales is None
+
+    bucket = hourly_sales_for_date(db_session, day, mayfair.id)[12]
+    assert bucket["orders"] == 2
+    assert bucket["food_sales"] is None
+    assert bucket["beverage_sales"] is None
+
+    empty = sales_for_date(db_session, date(2026, 3, 26), mayfair.id)
+    assert empty.has_orders is False
+    assert empty.food_sales is None
+    assert empty.beverage_sales is None
+
+
+def test_hourly_sales_use_london_local_hours_across_dst(
+    db_session: Session, test_settings
+) -> None:
+    mayfair = db_session.scalar(select(Location).where(Location.slug == "mayfair"))
+    assert mayfair is not None
+    day = date(2026, 3, 29)
+    entries = [
+        ("dst-midnight", datetime(2026, 3, 29, 0, 30, tzinfo=UTC), "10.00"),
+        ("dst-post-jump", datetime(2026, 3, 29, 1, 30, tzinfo=UTC), "20.00"),
+        ("dst-late", datetime(2026, 3, 29, 22, 30, tzinfo=UTC), "30.00"),
+    ]
+    for external_id, placed_at, gross in entries:
+        gross_decimal = Decimal(gross)
+        db_session.add(
+            Order(
+                provider="toast",
+                external_id=external_id,
+                location_id=mayfair.id,
+                business_date=day,
+                placed_at=placed_at,
+                service="dinner",
+                covers=2,
+                gross_sales=gross_decimal,
+                food_sales=Decimal("10.00"),
+                beverage_sales=gross_decimal - Decimal("10.00"),
+                discounts=Decimal("0.00"),
+                tax=Decimal("0.00"),
+                tips=Decimal("0.00"),
+                status="completed",
+            )
+        )
+    db_session.commit()
+
+    buckets = hourly_sales_for_date(db_session, day, mayfair.id, test_settings)
+    by_hour = {int(row["hour"]): row for row in buckets}
+    assert len(by_hour) == 24
+    assert by_hour[0]["orders"] == 1
+    assert by_hour[0]["net_revenue"] == Decimal("10.00")
+    assert by_hour[1]["orders"] == 0
+    assert by_hour[1]["net_revenue"] is None
+    assert by_hour[1]["food_sales"] is None
+    assert by_hour[2]["orders"] == 1
+    assert by_hour[2]["net_revenue"] == Decimal("20.00")
+    assert by_hour[23]["orders"] == 1
+    assert by_hour[23]["net_revenue"] == Decimal("30.00")

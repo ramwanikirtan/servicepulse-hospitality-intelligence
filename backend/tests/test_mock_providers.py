@@ -13,6 +13,8 @@ def _dataset() -> dict:
             "service": "lunch",
             "covers": 2,
             "gross_sales": "50.00",
+            "food_sales": "35.00",
+            "beverage_sales": "15.00",
             "discounts": "0.00",
             "tax": "10.00",
             "tips": "2.00",
@@ -71,6 +73,8 @@ def test_dataset_control_pagination_and_validation(mock_client: TestClient) -> N
     assert [item["id"] for item in page_one["items"]] == ["o-0", "o-1"]
     assert page_one["next_cursor"] == "2"
     assert page_one["total"] == 5
+    assert page_one["items"][0]["food_sales"] == "35.00"
+    assert page_one["items"][0]["beverage_sales"] == "15.00"
 
     page_two = mock_client.get(
         "/providers/toast/orders",

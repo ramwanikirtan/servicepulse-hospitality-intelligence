@@ -105,6 +105,9 @@ def _generate_orders(rng: random.Random, day: date, location: str) -> list[dict[
             variation = Decimal(str(round(rng.uniform(0.85, 1.25), 2)))
             gross = _money(base_per_cover * covers * service_factor * variation * weekend)
             gross = max(gross, Decimal("10.00"))
+            food_ratio = Decimal("0.72") if service == "lunch" else Decimal("0.65")
+            food_sales = _money(gross * food_ratio)
+            beverage_sales = gross - food_sales
             discount_rate = (
                 Decimal(str(round(rng.uniform(0.05, 0.15), 2)))
                 if rng.random() < 0.25
@@ -156,6 +159,8 @@ def _generate_orders(rng: random.Random, day: date, location: str) -> list[dict[
                     "service": service,
                     "covers": covers,
                     "gross_sales": str(gross),
+                    "food_sales": str(food_sales),
+                    "beverage_sales": str(beverage_sales),
                     "discounts": str(discounts),
                     "tax": str(tax),
                     "tips": str(tips),
@@ -387,7 +392,14 @@ def _apply_chelsea_revenue_dip(
         return
     factor = (prior_net * Decimal("0.70")) / current_net
     for order in current_orders:
-        order["gross_sales"] = str(_money(Decimal(order["gross_sales"]) * factor))
+        new_gross = _money(Decimal(order["gross_sales"]) * factor)
+        new_food = min(
+            new_gross,
+            max(Decimal("0.00"), _money(Decimal(order["food_sales"]) * factor)),
+        )
+        order["gross_sales"] = str(new_gross)
+        order["food_sales"] = str(new_food)
+        order["beverage_sales"] = str(new_gross - new_food)
         order["discounts"] = str(_money(Decimal(order["discounts"]) * factor))
         order["tax"] = str(_money(Decimal(order["tax"]) * factor))
         order["tips"] = str(_money(Decimal(order["tips"]) * factor))

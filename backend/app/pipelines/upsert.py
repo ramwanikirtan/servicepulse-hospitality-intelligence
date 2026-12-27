@@ -45,6 +45,8 @@ def upsert_orders(
         order.service = record.service
         order.covers = record.covers
         order.gross_sales = record.gross_sales
+        order.food_sales = record.food_sales
+        order.beverage_sales = record.beverage_sales
         order.discounts = record.discounts
         order.tax = record.tax
         order.tips = record.tips

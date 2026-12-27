@@ -74,6 +74,8 @@ class ToastConnector(BaseConnector):
             service=payload.service,
             covers=payload.covers,
             gross_sales=as_money(payload.gross_sales),
+            food_sales=as_money(payload.food_sales),
+            beverage_sales=as_money(payload.beverage_sales),
             discounts=as_money(payload.discounts),
             tax=as_money(payload.tax),
             tips=as_money(payload.tips),

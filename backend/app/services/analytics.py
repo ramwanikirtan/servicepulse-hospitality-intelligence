@@ -48,6 +48,8 @@ def _location_map(session: Session) -> dict[int, Location]:
 def _sales_summary(sales: SalesAggregate) -> RevenueSummary:
     return RevenueSummary(
         gross_sales=sales.gross_sales if sales.has_orders else None,
+        food_sales=sales.food_sales if sales.has_orders else None,
+        beverage_sales=sales.beverage_sales if sales.has_orders else None,
         discounts=sales.discounts if sales.has_orders else None,
         refunds=sales.refunds if sales.has_orders else None,
         net_revenue=sales.net_revenue if sales.has_orders else None,
@@ -63,6 +65,8 @@ def _service_metric(service: str, agg: SalesAggregate | None) -> ServiceMetric:
         return ServiceMetric(
             service=service,
             gross_sales=ZERO,
+            food_sales=None,
+            beverage_sales=None,
             discounts=ZERO,
             refunds=ZERO,
             net_revenue=ZERO,
@@ -73,6 +77,8 @@ def _service_metric(service: str, agg: SalesAggregate | None) -> ServiceMetric:
     return ServiceMetric(
         service=service,
         gross_sales=agg.gross_sales,
+        food_sales=agg.food_sales,
+        beverage_sales=agg.beverage_sales,
         discounts=agg.discounts,
         refunds=agg.refunds,
         net_revenue=agg.net_revenue,
@@ -104,6 +110,8 @@ def build_revenue_response(
             orders=int(row["orders"]),
             covers=row["covers"],
             gross_sales=row["gross_sales"],
+            food_sales=row["food_sales"],
+            beverage_sales=row["beverage_sales"],
             discounts=row["discounts"],
             refunds=row["refunds"],
             net_revenue=row["net_revenue"],
@@ -127,6 +135,8 @@ def build_revenue_response(
                 name=location.name,
                 capacity=location.capacity,
                 gross_sales=loc_sales.gross_sales if loc_sales.has_orders else None,
+                food_sales=loc_sales.food_sales if loc_sales.has_orders else None,
+                beverage_sales=loc_sales.beverage_sales if loc_sales.has_orders else None,
                 discounts=loc_sales.discounts if loc_sales.has_orders else None,
                 refunds=loc_sales.refunds if loc_sales.has_orders else None,
                 net_revenue=loc_sales.net_revenue if loc_sales.has_orders else None,

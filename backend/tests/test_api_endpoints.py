@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -12,11 +12,13 @@ from app.api.deps import (
 )
 from app.core.config import get_settings
 from app.main import create_app
+from app.models import Location, Order
 from app.seeding.generator import generate_dataset
 from app.services.locks import PIPELINE_LOCK_NAME, acquire_lock, release_lock
 from fastapi.testclient import TestClient
 from mock_providers.app.main import app as mock_app
 from mock_providers.app.main import store as mock_store
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from support import (
@@ -157,6 +159,10 @@ def test_revenue_metrics_match_source_data(seeded_api) -> None:
     ]
     expected_net = _expected_net(yesterday_orders)
     expected_covers = sum(order["covers"] for order in yesterday_orders)
+    expected_food = sum((Decimal(order["food_sales"]) for order in yesterday_orders), Decimal("0"))
+    expected_beverage = sum(
+        (Decimal(order["beverage_sales"]) for order in yesterday_orders), Decimal("0")
+    )
 
     response = client.get("/api/v1/revenue", params={"business_date": YESTERDAY.isoformat()})
     assert response.status_code == 200
@@ -165,6 +171,8 @@ def test_revenue_metrics_match_source_data(seeded_api) -> None:
     assert body["currency"] == "GBP"
     assert body["has_data"] is True
     assert Decimal(str(body["summary"]["net_revenue"])) == expected_net
+    assert Decimal(str(body["summary"]["food_sales"])) == expected_food
+    assert Decimal(str(body["summary"]["beverage_sales"])) == expected_beverage
     assert body["summary"]["completed_orders"] == len(yesterday_orders)
     assert body["summary"]["covers"] == expected_covers
 
@@ -176,18 +184,72 @@ def test_revenue_metrics_match_source_data(seeded_api) -> None:
     assert hourly_net == expected_net
     hourly_orders = sum(row["orders"] for row in body["hourly"])
     assert hourly_orders == len(yesterday_orders)
+    hourly_food = sum(
+        (
+            Decimal(str(row["food_sales"]))
+            for row in body["hourly"]
+            if row["food_sales"] is not None
+        ),
+        Decimal("0"),
+    )
+    hourly_beverage = sum(
+        (
+            Decimal(str(row["beverage_sales"]))
+            for row in body["hourly"]
+            if row["beverage_sales"] is not None
+        ),
+        Decimal("0"),
+    )
+    assert hourly_food == expected_food
+    assert hourly_beverage == expected_beverage
 
     service_net = sum(
         Decimal(str(item["net_revenue"])) for item in body["service_split"]
     )
+    service_food = sum(
+        (
+            Decimal(str(item["food_sales"]))
+            for item in body["service_split"]
+            if item["food_sales"] is not None
+        ),
+        Decimal("0"),
+    )
+    service_beverage = sum(
+        (
+            Decimal(str(item["beverage_sales"]))
+            for item in body["service_split"]
+            if item["beverage_sales"] is not None
+        ),
+        Decimal("0"),
+    )
     service_covers = sum(item["covers"] or 0 for item in body["service_split"])
     assert service_net == expected_net
+    assert service_food == expected_food
+    assert service_beverage == expected_beverage
     assert service_covers == expected_covers
 
     location_net = sum(
         Decimal(str(item["net_revenue"])) for item in body["location_breakdown"]
     )
+    location_food = sum(
+        (
+            Decimal(str(item["food_sales"]))
+            for item in body["location_breakdown"]
+            if item["food_sales"] is not None
+        ),
+        Decimal("0"),
+    )
+    location_beverage = sum(
+        (
+            Decimal(str(item["beverage_sales"]))
+            for item in body["location_breakdown"]
+            if item["beverage_sales"] is not None
+        ),
+        Decimal("0"),
+    )
     assert location_net == expected_net
+    assert location_food == expected_food
+    assert location_beverage == expected_beverage
 
     soho_orders = [o for o in yesterday_orders if o["location"] == "soho"]
     soho_response = client.get(
@@ -208,9 +270,98 @@ def test_revenue_metrics_match_source_data(seeded_api) -> None:
     today = client.get("/api/v1/revenue", params={"business_date": DEMO_DATE.isoformat()})
     assert today.status_code == 200
     assert today.json()["summary"]["net_revenue"] is None
+    assert today.json()["summary"]["food_sales"] is None
+    assert today.json()["summary"]["beverage_sales"] is None
 
     bad_date = client.get("/api/v1/revenue", params={"business_date": "not-a-date"})
     assert bad_date.status_code == 422
+
+
+def test_revenue_keeps_legacy_food_and_beverage_unknown(write_api) -> None:
+    with Session(write_api.engine) as session:
+        mayfair_id = session.scalar(select(Location.id).where(Location.slug == "mayfair"))
+        assert mayfair_id is not None
+        session.add(
+            Order(
+                provider="toast",
+                external_id="legacy-api-order",
+                location_id=mayfair_id,
+                business_date=YESTERDAY,
+                placed_at=datetime(2026, 3, 28, 12, 0, tzinfo=UTC),
+                service="lunch",
+                covers=2,
+                gross_sales=Decimal("100.00"),
+                discounts=Decimal("0.00"),
+                tax=Decimal("20.00"),
+                tips=Decimal("0.00"),
+                status="completed",
+            )
+        )
+        session.commit()
+
+    response = write_api.client.get(
+        "/api/v1/revenue", params={"business_date": YESTERDAY.isoformat()}
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["has_data"] is True
+    assert Decimal(str(body["summary"]["gross_sales"])) == Decimal("100.00")
+    assert body["summary"]["food_sales"] is None
+    assert body["summary"]["beverage_sales"] is None
+
+    lunch = next(item for item in body["service_split"] if item["service"] == "lunch")
+    assert lunch["food_sales"] is None
+    assert lunch["beverage_sales"] is None
+    assert body["hourly"][12]["orders"] == 1
+    assert body["hourly"][12]["food_sales"] is None
+    assert body["hourly"][12]["beverage_sales"] is None
+    mayfair = next(item for item in body["location_breakdown"] if item["location"] == "mayfair")
+    assert mayfair["food_sales"] is None
+    assert mayfair["beverage_sales"] is None
+
+
+def test_revenue_hourly_uses_london_local_time_across_dst(write_api) -> None:
+    with Session(write_api.engine) as session:
+        mayfair_id = session.scalar(select(Location.id).where(Location.slug == "mayfair"))
+        assert mayfair_id is not None
+        for external_id, placed_at, gross in [
+            ("dst-before-jump", datetime(2026, 3, 29, 0, 30, tzinfo=UTC), "10.00"),
+            ("dst-after-jump", datetime(2026, 3, 29, 1, 30, tzinfo=UTC), "20.00"),
+        ]:
+            gross_decimal = Decimal(gross)
+            session.add(
+                Order(
+                    provider="toast",
+                    external_id=external_id,
+                    location_id=mayfair_id,
+                    business_date=DEMO_DATE,
+                    placed_at=placed_at,
+                    service="dinner",
+                    covers=2,
+                    gross_sales=gross_decimal,
+                    food_sales=Decimal("10.00"),
+                    beverage_sales=gross_decimal - Decimal("10.00"),
+                    discounts=Decimal("0.00"),
+                    tax=Decimal("0.00"),
+                    tips=Decimal("0.00"),
+                    status="completed",
+                )
+            )
+        session.commit()
+
+    response = write_api.client.get(
+        "/api/v1/revenue", params={"business_date": DEMO_DATE.isoformat()}
+    )
+    assert response.status_code == 200
+    hourly = {row["hour"]: row for row in response.json()["hourly"]}
+    assert hourly[0]["orders"] == 1
+    assert Decimal(str(hourly[0]["net_revenue"])) == Decimal("10.00")
+    assert hourly[1]["orders"] == 0
+    assert hourly[1]["net_revenue"] is None
+    assert hourly[2]["orders"] == 1
+    assert Decimal(str(hourly[2]["net_revenue"])) == Decimal("20.00")
+    assert Decimal(str(hourly[2]["food_sales"])) == Decimal("10.00")
+    assert Decimal(str(hourly[2]["beverage_sales"])) == Decimal("10.00")
 
 
 def test_reservations_match_source_data(seeded_api) -> None:

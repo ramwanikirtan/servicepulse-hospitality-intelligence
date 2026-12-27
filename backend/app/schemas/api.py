@@ -91,6 +91,8 @@ class HealthResponse(BaseModel):
 
 class RevenueSummary(BaseModel):
     gross_sales: Decimal | None
+    food_sales: Decimal | None
+    beverage_sales: Decimal | None
     discounts: Decimal | None
     refunds: Decimal | None
     net_revenue: Decimal | None
@@ -103,6 +105,8 @@ class RevenueSummary(BaseModel):
 class ServiceMetric(BaseModel):
     service: str
     gross_sales: Decimal | None
+    food_sales: Decimal | None
+    beverage_sales: Decimal | None
     discounts: Decimal | None
     refunds: Decimal | None
     net_revenue: Decimal | None
@@ -116,6 +120,8 @@ class HourlyMetric(BaseModel):
     orders: int
     covers: int | None
     gross_sales: Decimal | None
+    food_sales: Decimal | None
+    beverage_sales: Decimal | None
     discounts: Decimal | None
     refunds: Decimal | None
     net_revenue: Decimal | None
@@ -126,6 +132,8 @@ class LocationRevenueMetric(BaseModel):
     name: str
     capacity: int
     gross_sales: Decimal | None
+    food_sales: Decimal | None
+    beverage_sales: Decimal | None
     discounts: Decimal | None
     refunds: Decimal | None
     net_revenue: Decimal | None

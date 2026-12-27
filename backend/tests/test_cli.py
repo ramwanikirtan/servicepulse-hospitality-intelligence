@@ -28,6 +28,8 @@ def tiny_dataset() -> dict[str, Any]:
                     "service": "lunch",
                     "covers": 4,
                     "gross_sales": "100.00",
+                    "food_sales": "70.00",
+                    "beverage_sales": "30.00",
                     "discounts": "10.00",
                     "tax": "20.00",
                     "tips": "5.00",
@@ -190,6 +192,8 @@ def test_cli_run_failure_then_replay_heals_report_without_duplicates(
         order = session.scalar(select(Order))
         assert order is not None
         assert order.gross_sales == Decimal("100.00")
+        assert order.food_sales == Decimal("70.00")
+        assert order.beverage_sales == Decimal("30.00")
         report = session.scalar(
             select(DailyReport).where(DailyReport.business_date == date(2026, 3, 28))
         )
