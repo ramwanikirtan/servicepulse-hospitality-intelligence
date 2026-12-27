@@ -57,11 +57,16 @@ class ToastConnector(BaseConnector):
                     f"{self.provider}: duplicate refund id '{refund.refund_id}'"
                 )
             seen_refunds.add(refund.refund_id)
+            refunded_at = self._aware_utc(refund.created_at, "refund.created_at")
+            if refunded_at < placed_at:
+                raise PayloadValidationError(
+                    f"{self.provider}: refund '{refund.refund_id}' is dated before its order"
+                )
             refunds.append(
                 NormalizedRefund(
                     external_id=refund.refund_id,
                     amount=as_money(refund.amount),
-                    refunded_at=self._aware_utc(refund.created_at, "refund.created_at"),
+                    refunded_at=refunded_at,
                 )
             )
 

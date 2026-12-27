@@ -58,6 +58,8 @@ The backend image contains a CLI (`python -m app.cli`):
   set, otherwise the real date in `TIMEZONE`).
 - `backfill --from YYYY-MM-DD --to YYYY-MM-DD` — run every date in the inclusive
   range.
+- `reconcile --from YYYY-MM-DD --to YYYY-MM-DD` — read-only check that every date was
+  synced and that database counts and totals match each provider.
 - `replay` — retry provider/date pairs whose latest recorded run failed.
 - `scheduler` — run the nightly 05:00 Europe/London scheduler. Docker Compose
   starts this as the separate `scheduler` service.

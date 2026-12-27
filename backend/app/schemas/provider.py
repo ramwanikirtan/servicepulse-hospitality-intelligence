@@ -40,6 +40,14 @@ class ToastOrderPayload(BaseModel):
             raise ValueError("food_sales + beverage_sales must equal gross_sales")
         return self
 
+    @model_validator(mode="after")
+    def validate_reductions(self) -> ToastOrderPayload:
+        if self.discounts > self.gross_sales:
+            raise ValueError("discounts cannot exceed gross_sales")
+        if sum((refund.amount for refund in self.refunds), Decimal("0")) > self.gross_sales:
+            raise ValueError("refunds cannot exceed gross_sales")
+        return self
+
 
 class ReservationPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -67,6 +75,12 @@ class GoogleAdCampaignPayload(BaseModel):
     attributed_revenue: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
     currency: str = Field(min_length=3, max_length=3)
 
+    @model_validator(mode="after")
+    def validate_clicks(self) -> GoogleAdCampaignPayload:
+        if self.clicks > self.impressions:
+            raise ValueError("clicks cannot exceed impressions")
+        return self
+
 
 class ResyReservationPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -93,6 +107,12 @@ class MetaAdCampaignPayload(BaseModel):
     amount_spent: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
     purchase_value: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
     currency: str = Field(min_length=3, max_length=3)
+
+    @model_validator(mode="after")
+    def validate_clicks(self) -> MetaAdCampaignPayload:
+        if self.link_clicks > self.impressions:
+            raise ValueError("link_clicks cannot exceed impressions")
+        return self
 
 
 class QuickBooksExpensePayload(BaseModel):

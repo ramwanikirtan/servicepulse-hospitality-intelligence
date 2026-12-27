@@ -14,10 +14,12 @@ from app.core.time import business_today
 from app.pipelines.replay import replay_unresolved_failures
 from app.pipelines.runner import PipelineBusyError, PipelineResult, run_pipeline
 from app.scheduler import run_scheduler_cli
+from app.services.reconciliation import reconcile
 
 RUN_COMMAND = "run"
 BACKFILL_COMMAND = "backfill"
 REPLAY_COMMAND = "replay"
+RECONCILE_COMMAND = "reconcile"
 SCHEDULER_COMMAND = "scheduler"
 
 
@@ -37,20 +39,25 @@ def build_parser() -> argparse.ArgumentParser:
         BACKFILL_COMMAND,
         help="Run the pipeline for every date in an inclusive range.",
     )
-    backfill.add_argument(
-        "--from",
-        dest="date_from",
-        required=True,
-        type=date.fromisoformat,
-        help="First business date (YYYY-MM-DD).",
+    reconcile_parser = subparsers.add_parser(
+        RECONCILE_COMMAND,
+        help="Compare source and database totals without changing anything.",
     )
-    backfill.add_argument(
-        "--to",
-        dest="date_to",
-        required=True,
-        type=date.fromisoformat,
-        help="Last business date (YYYY-MM-DD), inclusive.",
-    )
+    for ranged in (backfill, reconcile_parser):
+        ranged.add_argument(
+            "--from",
+            dest="date_from",
+            required=True,
+            type=date.fromisoformat,
+            help="First business date (YYYY-MM-DD).",
+        )
+        ranged.add_argument(
+            "--to",
+            dest="date_to",
+            required=True,
+            type=date.fromisoformat,
+            help="Last business date (YYYY-MM-DD), inclusive.",
+        )
 
     subparsers.add_parser(
         REPLAY_COMMAND,
@@ -173,10 +180,19 @@ def main(
             print(format_result(result), flush=True)
             return 1 if has_failed_provider(result) else 0
 
+        if args.command in (BACKFILL_COMMAND, RECONCILE_COMMAND) and args.date_from > args.date_to:
+            print("--from must be on or before --to", file=sys.stderr, flush=True)
+            return 2
+
+        if args.command == RECONCILE_COMMAND:
+            with factory() as session:
+                issues = reconcile(session, args.date_from, args.date_to, settings, http_client)
+            for issue in issues:
+                print(f"{issue.business_date.isoformat()} {issue.provider}: {issue.problem}")
+            print(f"Reconciliation complete: {len(issues)} issue(s) found.", flush=True)
+            return 1 if issues else 0
+
         if args.command == BACKFILL_COMMAND:
-            if args.date_from > args.date_to:
-                print("--from must be on or before --to", file=sys.stderr, flush=True)
-                return 2
             try:
                 results = backfill(
                     settings,

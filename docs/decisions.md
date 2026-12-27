@@ -297,3 +297,20 @@ records what was chosen and why, so it can be explained in a review.
 - **Older databases need the new providers' history.** The seed script now backfills
   again if any provider has no sync for yesterday; this is safe because every write
   is an upsert.
+
+## Data quality and reconciliation (Stage 6)
+
+- **Impossible records are rejected.** Besides the earlier checks (schema, currency,
+  location, London date, duplicate IDs), a refund cannot predate its order,
+  discounts or refunds cannot exceed gross sales, and clicks cannot exceed
+  impressions.
+- **One bad record fails that provider's sync for the date.** Nothing from the batch
+  is saved, so totals are never quietly short. The other providers continue, and the
+  failure shows in the sync history, alerts and briefing.
+- **`python -m app.cli reconcile --from A --to B` is a read-only check.** For each
+  date and provider it reports a missing successful sync, a different record count or
+  a different total. It exits with 1 if it finds anything. On the seeded demo data it
+  reports one issue: the deliberate Google Ads failure.
+- **Records deleted at the provider are not deleted here.** Upserts only add or
+  update, so reconcile reports the difference for a person to investigate. (Refunds
+  are the exception: they are replaced with their order.)
