@@ -57,3 +57,25 @@ def test_food_beverage_migration_preserves_existing_orders_as_unknown(
     finally:
         engine.dispose()
         get_settings.cache_clear()
+
+
+def test_expenses_migration_adds_and_removes_only_its_own_table(
+    tmp_path: Path, monkeypatch
+) -> None:
+    url = f"sqlite+pysqlite:///{(tmp_path / 'expenses.db').as_posix()}"
+    monkeypatch.setenv("DATABASE_URL", url)
+    get_settings.cache_clear()
+    config = Config()
+    migrations = Path(__file__).resolve().parents[1] / "migrations"
+    config.set_main_option("script_location", str(migrations))
+    engine = create_engine(url)
+    try:
+        command.upgrade(config, "0002_food_beverage")
+        before = set(inspect(engine).get_table_names())
+        command.upgrade(config, "0003_expenses")
+        assert set(inspect(engine).get_table_names()) - before == {"expenses"}
+        command.downgrade(config, "0002_food_beverage")
+        assert set(inspect(engine).get_table_names()) == before
+    finally:
+        engine.dispose()
+        get_settings.cache_clear()

@@ -18,6 +18,7 @@ import {
   formatMoney,
   formatShortDate,
   parseMoney,
+  sourceLabel,
   titleCase,
 } from "@/lib/format";
 import type { MarketingResponse } from "@/types/api";
@@ -93,7 +94,7 @@ export function MarketingPage() {
 
             <Section
               title="Spend and attributed revenue"
-              description="Last 14 days. A gap means no ad data was synced that day."
+              description="Last 14 days. A gap means an ad platform was not synced that day."
             >
               <SeriesChart
                 kind="line"
@@ -113,9 +114,10 @@ export function MarketingPage() {
                 <DataTable
                   caption="Campaign performance"
                   rows={campaigns}
-                  rowKey={(row) => row.campaign_id}
+                  rowKey={(row) => `${row.provider}-${row.campaign_id}`}
                   columns={[
                     { header: "Campaign", cell: (row) => row.campaign_name },
+                    { header: "Platform", cell: (row) => sourceLabel(row.provider) },
                     { header: "Location", cell: (row) => titleCase(row.location) },
                     { header: "Impressions", numeric: true, cell: (row) => formatInteger(row.impressions) },
                     { header: "Clicks", numeric: true, cell: (row) => formatInteger(row.clicks) },

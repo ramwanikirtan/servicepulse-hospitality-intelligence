@@ -60,11 +60,21 @@ def _dataset() -> dict:
 def test_dataset_control_pagination_and_validation(mock_client: TestClient) -> None:
     health = mock_client.get("/health")
     assert health.status_code == 200
-    assert health.json()["counts"] == {"orders": 0, "reservations": 0, "campaigns": 0}
+    assert health.json()["counts"] == {
+        "orders": 0,
+        "reservations": 0,
+        "campaigns": 0,
+        "expenses": 0,
+    }
 
     loaded = mock_client.post("/control/dataset", json=_dataset())
     assert loaded.status_code == 200
-    assert loaded.json()["counts"] == {"orders": 5, "reservations": 3, "campaigns": 1}
+    assert loaded.json()["counts"] == {
+        "orders": 5,
+        "reservations": 3,
+        "campaigns": 1,
+        "expenses": 0,
+    }
 
     page_one = mock_client.get(
         "/providers/toast/orders",

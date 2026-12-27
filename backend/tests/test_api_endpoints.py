@@ -23,18 +23,21 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from support import (
     DEMO_DATE,
+    PROVIDERS,
+    REQUIRED_SOURCES,
     dispose_test_engine,
     make_api_client,
     make_test_engine,
     make_test_settings,
     run_pipeline_for,
+    source_campaigns,
+    source_reservations,
 )
 
 YESTERDAY = DEMO_DATE - timedelta(days=1)
 PRIOR_WEEK = YESTERDAY - timedelta(days=7)
 STALE_DATE = DEMO_DATE - timedelta(days=2)
 FUTURE_DATE = DEMO_DATE + timedelta(days=30)
-REQUIRED_SOURCES = ["toast", "opentable", "google_ads"]
 
 
 def _expected_net(orders) -> Decimal:
@@ -282,7 +285,7 @@ def test_reservations_match_source_data(seeded_api) -> None:
     dataset = seeded_api.dataset
     yesterday_reservations = [
         reservation
-        for reservation in dataset["opentable"]["reservations"]
+        for reservation in source_reservations(dataset)
         if reservation["business_date"] == YESTERDAY.isoformat()
     ]
     expected_no_shows = sum(1 for r in yesterday_reservations if r["status"] == "no_show")
@@ -318,7 +321,7 @@ def test_reservations_match_source_data(seeded_api) -> None:
         assert status_counts.get(status, 0) == expected
 
     source_counts = {item["source"]: item["reservations"] for item in body["sources"]}
-    for source in {"website", "phone", "partner", "walk_in"}:
+    for source in {"website", "phone", "partner", "walk_in", "resy_app"}:
         expected = sum(1 for r in yesterday_reservations if r["source"] == source)
         assert source_counts.get(source, 0) == expected
 
@@ -353,7 +356,7 @@ def test_marketing_match_source_data(seeded_api) -> None:
     dataset = seeded_api.dataset
     yesterday_ads = [
         ad
-        for ad in dataset["google_ads"]["campaigns"]
+        for ad in source_campaigns(dataset)
         if ad["business_date"] == YESTERDAY.isoformat()
     ]
     expected_spend = sum(Decimal(ad["spend"]) for ad in yesterday_ads)
@@ -422,11 +425,11 @@ def test_daily_report_generation_and_refresh(seeded_api) -> None:
     for location in ("mayfair", "soho", "chelsea"):
         assert f"location_{location}_net_revenue" in statements
         assert f"location_{location}_revenue_growth" in statements
-    assert Decimal(statements["data_freshness"]["metric_value"]) == Decimal("3")
+    assert Decimal(statements["data_freshness"]["metric_value"]) == Decimal("5")
     assert statements["data_freshness"]["metric_unit"] == "sources"
     expected_covers = sum(
         int(reservation["party_size"])
-        for reservation in seeded_api.dataset["opentable"]["reservations"]
+        for reservation in source_reservations(seeded_api.dataset)
         if reservation["business_date"] == DEMO_DATE.isoformat()
         and reservation["status"] != "cancelled"
     )
@@ -455,7 +458,7 @@ def test_daily_report_generation_and_refresh(seeded_api) -> None:
     assert "missing_source_google_ads" in stale_statements
     assert "alert_integration_failure_google_ads" in stale_statements
     assert "action_integration_failure_google_ads" in stale_statements
-    assert Decimal(stale_statements["data_freshness"]["metric_value"]) == Decimal("2")
+    assert Decimal(stale_statements["data_freshness"]["metric_value"]) == Decimal("4")
 
     missing = client.get(
         "/api/v1/reports/daily", params={"business_date": FUTURE_DATE.isoformat()}
@@ -708,11 +711,11 @@ def test_sync_run_success_visible_through_api(write_api) -> None:
     run_group_id = body["run_group_id"]
     assert body["business_date"] == YESTERDAY.isoformat()
     assert body["status"] == "accepted"
-    assert body["providers"] == REQUIRED_SOURCES
+    assert body["providers"] == PROVIDERS
 
     runs = client.get("/api/v1/sync-runs", params={"run_group_id": run_group_id}).json()
-    assert len(runs) == len(REQUIRED_SOURCES)
-    assert {run["provider"] for run in runs} == set(REQUIRED_SOURCES)
+    assert len(runs) == len(PROVIDERS)
+    assert {run["provider"] for run in runs} == set(PROVIDERS)
     assert all(run["status"] == "success" for run in runs)
     assert all(run["records_upserted"] > 0 for run in runs)
     # Without an offset, browsers would read these as local time.
@@ -815,7 +818,7 @@ def test_one_nightly_run_gives_the_briefing_todays_covers(write_api) -> None:
     statements = {row["metric_key"]: row for row in report["statements"]}
     expected = sum(
         row["party_size"]
-        for row in write_api.dataset["opentable"]["reservations"]
+        for row in source_reservations(write_api.dataset)
         if row["business_date"] == DEMO_DATE.isoformat() and row["status"] != "cancelled"
     )
     assert Decimal(statements["expected_covers"]["metric_value"]) == expected

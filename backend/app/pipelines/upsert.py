@@ -6,10 +6,11 @@ from sqlalchemy.orm import Session
 from app.connectors.errors import ConnectorError
 from app.connectors.types import (
     NormalizedAdPerformance,
+    NormalizedExpense,
     NormalizedOrder,
     NormalizedReservation,
 )
-from app.models import AdPerformance, Location, Order, Refund, Reservation
+from app.models import AdPerformance, Expense, Location, Order, Refund, Reservation
 
 
 def get_location_map(session: Session) -> dict[str, int]:
@@ -143,5 +144,32 @@ def upsert_ads(
         ad_row.spend = record.spend
         ad_row.attributed_revenue = record.attributed_revenue
         ad_row.currency = record.currency
+    session.flush()
+    return len(records)
+
+
+def upsert_expenses(
+    session: Session,
+    records: list[NormalizedExpense],
+    location_map: dict[str, int] | None = None,
+) -> int:
+    locations = location_map or get_location_map(session)
+    for record in records:
+        location_id = _location_id(locations, record.location_slug)
+        expense = session.scalar(
+            select(Expense).where(
+                Expense.provider == record.provider,
+                Expense.external_id == record.external_id,
+            )
+        )
+        if expense is None:
+            expense = Expense(provider=record.provider, external_id=record.external_id)
+            session.add(expense)
+        expense.location_id = location_id
+        expense.business_date = record.business_date
+        expense.category = record.category
+        expense.vendor = record.vendor
+        expense.amount = record.amount
+        expense.currency = record.currency
     session.flush()
     return len(records)

@@ -66,3 +66,42 @@ class GoogleAdCampaignPayload(BaseModel):
     spend: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
     attributed_revenue: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
     currency: str = Field(min_length=3, max_length=3)
+
+
+class ResyReservationPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=160)
+    venue: str = Field(min_length=1, max_length=64)
+    business_date: date
+    starts_at: datetime
+    shift: Literal["lunch", "dinner"]
+    num_seats: int = Field(ge=1)
+    status: Literal["booked", "finished", "no_show", "cancelled"]
+    channel: str = Field(min_length=1, max_length=32)
+
+
+class MetaAdCampaignPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    campaign_id: str = Field(min_length=1, max_length=160)
+    campaign_name: str = Field(min_length=1, max_length=255)
+    location: str = Field(min_length=1, max_length=64)
+    business_date: date
+    impressions: int = Field(ge=0)
+    link_clicks: int = Field(ge=0)
+    amount_spent: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    purchase_value: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    currency: str = Field(min_length=3, max_length=3)
+
+
+class QuickBooksExpensePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=160)
+    location: str = Field(min_length=1, max_length=64)
+    business_date: date
+    category: Literal["food_cost", "labour", "utilities"]
+    vendor: str = Field(min_length=1, max_length=255)
+    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    currency: str = Field(min_length=3, max_length=3)

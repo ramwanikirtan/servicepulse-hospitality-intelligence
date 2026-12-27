@@ -14,8 +14,12 @@ PROVIDER_LABELS: dict[str, str] = {
     "toast": "Toast",
     "opentable": "OpenTable",
     "google_ads": "Google Ads",
+    "resy": "Resy",
+    "meta_ads": "Meta Ads",
+    "quickbooks": "QuickBooks",
 }
 
+AD_PROVIDERS: tuple[str, ...] = ("google_ads", "meta_ads")
 RESERVATION_SERVICES: tuple[str, ...] = ("lunch", "dinner")
 RESERVATION_FUTURE_DAYS = 14
 SUPPORTED_CURRENCY = "GBP"

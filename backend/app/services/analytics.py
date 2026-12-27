@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
+from app.core.constants import AD_PROVIDERS
 from app.core.time import ensure_utc, get_zone
 from app.models import Location, Reservation
 from app.schemas.api import (
@@ -28,6 +29,7 @@ from app.schemas.api import (
     ServiceMetric,
     TrendPoint,
 )
+from app.services.freshness import dates_with_all_sources
 from app.services.metrics import (
     SalesAggregate,
     ads_for_date,
@@ -311,6 +313,7 @@ def build_marketing_response(
         )
         campaigns.append(
             CampaignMetric(
+                provider=str(row["provider"]),
                 campaign_id=str(row["campaign_id"]),
                 campaign_name=str(row["campaign_name"]),
                 location=location.slug if location else "",
@@ -323,16 +326,22 @@ def build_marketing_response(
             )
         )
 
+    # One platform's spend alone would look like a real fall, so partial days are gaps.
+    ad_sources = [source for source in settings.required_source_list if source in AD_PROVIDERS]
+    complete_days = dates_with_all_sources(
+        session, business_date - timedelta(days=13), business_date, ad_sources
+    )
     trend: list[MarketingTrendPoint] = []
     for offset in range(13, -1, -1):
         day = business_date - timedelta(days=offset)
         day_ads = ads_for_date(session, day, location_id)
+        known = day_ads.has_ads and day in complete_days
         trend.append(
             MarketingTrendPoint(
                 business_date=day,
-                spend=day_ads.spend if day_ads.has_ads else None,
-                attributed_revenue=day_ads.attributed_revenue if day_ads.has_ads else None,
-                roas=day_ads.roas,
+                spend=day_ads.spend if known else None,
+                attributed_revenue=day_ads.attributed_revenue if known else None,
+                roas=day_ads.roas if known else None,
             )
         )
 

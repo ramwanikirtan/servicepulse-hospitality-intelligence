@@ -17,8 +17,8 @@ if str(BACKEND) not in sys.path:
 from app.core.config import get_settings  # noqa: E402
 from app.core.db import get_session_factory  # noqa: E402
 from app.core.time import business_today  # noqa: E402
-from app.models import DailyReport, Order, Reservation  # noqa: E402
-from app.pipelines.runner import run_pipeline  # noqa: E402
+from app.models import DailyReport, Order, Reservation, SyncRun  # noqa: E402
+from app.pipelines.runner import CONNECTORS, run_pipeline  # noqa: E402
 from app.seeding.generator import generate_dataset  # noqa: E402
 
 FAILED_RUN_OFFSET_DAYS = 7
@@ -76,6 +76,10 @@ def database_is_seeded(session_factory, demo_date: date, days: int) -> bool:
             session.scalar(select(DailyReport.id).where(DailyReport.business_date == yesterday))
             is not None
         )
+        # A database seeded before a provider was added needs another backfill.
+        synced_providers = set(
+            session.scalars(select(SyncRun.provider).where(SyncRun.business_date == yesterday))
+        )
         has_fault_report = True
         if start <= fault_date <= yesterday:
             has_fault_report = (
@@ -84,7 +88,13 @@ def database_is_seeded(session_factory, demo_date: date, days: int) -> bool:
                 )
                 is not None
             )
-    return has_orders and has_today_reservations and has_yesterday_report and has_fault_report
+    return (
+        has_orders
+        and has_today_reservations
+        and has_yesterday_report
+        and has_fault_report
+        and synced_providers >= set(CONNECTORS)
+    )
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -130,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 "Mock providers loaded: "
                 f"{counts['orders']} orders, {counts['reservations']} reservations, "
-                f"{counts['campaigns']} ad rows",
+                f"{counts['campaigns']} ad rows, {counts['expenses']} expenses",
                 flush=True,
             )
 

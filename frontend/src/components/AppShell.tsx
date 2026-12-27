@@ -110,8 +110,8 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
           <p className="text-xs font-semibold text-white">Demo workspace</p>
         </div>
         <p className="mt-2 text-[11px] leading-relaxed text-sidebar-muted">
-          Mock Toast, OpenTable and Google Ads providers feed the real ingestion
-          pipeline. Figures are illustrative, not live restaurant data.
+          Six mock providers, including Toast, OpenTable and Google Ads, feed the
+          real ingestion pipeline. Figures are illustrative, not live restaurant data.
         </p>
       </div>
     </div>

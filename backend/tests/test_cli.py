@@ -104,7 +104,7 @@ def test_cli_run_processes_yesterday_with_demo_date(
     assert "report=complete" in out
     with Session(db_engine) as session:
         runs = list(session.scalars(select(SyncRun)))
-        assert len(runs) == 3
+        assert len(runs) == 6
         assert {run.trigger for run in runs} == {"manual"}
         assert {run.business_date for run in runs} == {date(2026, 3, 28)}
         assert session.scalar(select(func.count(Order.id))) == 1
@@ -158,9 +158,12 @@ def test_cli_run_failure_then_replay_heals_report_without_duplicates(
             ("toast", "success"),
             ("opentable", "success"),
             ("google_ads", "failed"),
+            ("resy", "success"),
+            ("meta_ads", "success"),
+            ("quickbooks", "success"),
         ]
-        assert runs[-1].attempts == 3
-        assert runs[-1].trigger == "manual"
+        assert runs[2].attempts == 3
+        assert runs[2].trigger == "manual"
         assert find_unresolved_failures(session) == {date(2026, 3, 28): ["google_ads"]}
         report = session.scalar(
             select(DailyReport).where(DailyReport.business_date == date(2026, 3, 28))
@@ -179,7 +182,7 @@ def test_cli_run_failure_then_replay_heals_report_without_duplicates(
 
     with Session(db_engine) as session:
         runs = list(session.scalars(select(SyncRun).order_by(SyncRun.id)))
-        assert len(runs) == 4
+        assert len(runs) == 7
         replay_run = runs[-1]
         assert (replay_run.provider, replay_run.trigger, replay_run.status) == (
             "google_ads",
@@ -206,7 +209,7 @@ def test_cli_run_failure_then_replay_heals_report_without_duplicates(
     assert code == 0
     assert "No unresolved failed runs to replay." in capsys.readouterr().out
     with Session(db_engine) as session:
-        assert session.scalar(select(func.count(SyncRun.id))) == 4
+        assert session.scalar(select(func.count(SyncRun.id))) == 7
 
 
 def test_failed_rerun_after_success_marks_report_incomplete_until_replayed(
@@ -236,7 +239,8 @@ def test_failed_rerun_after_success_marks_report_incomplete_until_replayed(
     )
     assert cli.main(["run"], settings=settings, session_factory=factory, client=mock_client) == 1
     out = capsys.readouterr().out
-    assert "google_ads=failed | report=incomplete" in out
+    assert "google_ads=failed" in out
+    assert "report=incomplete" in out
 
     with Session(db_engine) as session:
         report = session.scalar(
@@ -245,14 +249,14 @@ def test_failed_rerun_after_success_marks_report_incomplete_until_replayed(
         assert report is not None
         assert report.status == "incomplete"
         assert report.missing_sources == ["google_ads"]
-        assert report.successful_sources == ["opentable", "toast"]
+        assert report.successful_sources == ["meta_ads", "opentable", "quickbooks", "resy", "toast"]
         overview = build_overview(session, day, settings=settings)
         assert overview.freshness.is_stale is True
         assert overview.freshness.missing_sources == ["google_ads"]
         assert overview.report_status == "incomplete"
         assert session.scalar(select(func.count(Order.id))) == 1
         assert session.scalar(select(func.count(AdPerformance.id))) == 1
-        assert session.scalar(select(func.count(SyncRun.id))) == 6
+        assert session.scalar(select(func.count(SyncRun.id))) == 12
 
     assert mock_client.delete("/control/faults").status_code == 200
     assert cli.main(["replay"], settings=settings, session_factory=factory, client=mock_client) == 0
@@ -266,7 +270,7 @@ def test_failed_rerun_after_success_marks_report_incomplete_until_replayed(
         assert report.status == "complete"
         overview = build_overview(session, day, settings=settings)
         assert overview.freshness.is_stale is False
-        assert session.scalar(select(func.count(SyncRun.id))) == 7
+        assert session.scalar(select(func.count(SyncRun.id))) == 13
 
 
 def test_cli_replay_returns_one_when_provider_still_fails(
@@ -292,7 +296,7 @@ def test_cli_replay_returns_one_when_provider_still_fails(
 
     with Session(db_engine) as session:
         runs = list(session.scalars(select(SyncRun).order_by(SyncRun.id)))
-        assert len(runs) == 4
+        assert len(runs) == 7
         assert (runs[-1].provider, runs[-1].trigger, runs[-1].status) == (
             "google_ads",
             "replay",
@@ -326,7 +330,7 @@ def test_cli_backfill_runs_inclusive_range_and_rejects_invalid_range(
     assert "Backfill complete: 2 date(s) from 2026-03-27 to 2026-03-28." in out
     with Session(db_engine) as session:
         runs = list(session.scalars(select(SyncRun)))
-        assert len(runs) == 6
+        assert len(runs) == 12
         assert {run.business_date for run in runs} == {date(2026, 3, 27), date(2026, 3, 28)}
         assert {run.trigger for run in runs} == {"backfill"}
         assert session.scalar(select(func.count(Order.id))) == 1
@@ -346,7 +350,7 @@ def test_cli_backfill_runs_inclusive_range_and_rejects_invalid_range(
     assert code == 2
     assert "--from must be on or before --to" in capsys.readouterr().err
     with Session(db_engine) as session:
-        assert session.scalar(select(func.count(SyncRun.id))) == 6
+        assert session.scalar(select(func.count(SyncRun.id))) == 12
 
 
 def test_cli_commands_report_busy_lock(
@@ -379,7 +383,7 @@ def test_cli_commands_report_busy_lock(
     finally:
         release_lock(db_engine, PIPELINE_LOCK_NAME, "holder")
     with Session(db_engine) as session:
-        assert session.scalar(select(func.count(SyncRun.id))) == 3
+        assert session.scalar(select(func.count(SyncRun.id))) == 6
         assert session.scalar(select(func.count(PipelineLock.name))) == 0
         assert find_unresolved_failures(session) == {date(2026, 3, 28): ["google_ads"]}
 

@@ -5,12 +5,13 @@ restaurants. A Python data pipeline pulls data from provider APIs, validates and
 stores it in PostgreSQL, and a React dashboard shows daily performance, alerts
 and a morning briefing.
 
-**Status: work in progress.** The pipeline, scheduling, API and dashboard are in
-place; Resy, QuickBooks and Meta Ads are still being added.
+**Status: work in progress.** The pipeline, scheduling, API, dashboard and all six
+provider integrations are in place; further data-quality checks, monitoring and
+documentation are still being added.
 
-**All providers are simulated.** Toast, OpenTable and Google Ads are represented
-by a local mock HTTP service. No real provider
-credentials are used and no live restaurant data is shown.
+**All providers are simulated.** A local mock HTTP service stands in for every
+provider. No real provider credentials are used and no live restaurant data is
+shown.
 
 Tech stack: Python 3.12+, FastAPI, SQLAlchemy, Alembic, PostgreSQL, React,
 TypeScript, Vite, Tailwind CSS, Docker Compose and GitHub Actions.
@@ -34,6 +35,20 @@ TypeScript, Vite, Tailwind CSS, Docker Compose and GitHub Actions.
 ![Integrations page after a simulated Google Ads failure](docs/images/integrations-failure.png)
 
 The screenshots are of the running app with the seeded demo data.
+
+## Connectors
+
+| Provider | Data | Needed for a complete daily report |
+| --- | --- | --- |
+| Toast | Orders and refunds | Yes |
+| OpenTable | Reservations | Yes |
+| Resy | Reservations | Yes |
+| Google Ads | Campaign performance | Yes |
+| Meta Ads | Campaign performance | Yes |
+| QuickBooks | Expenses | No, stored for information only |
+
+Every connector follows pages, applies a timeout, retries network errors, 429 and
+5xx responses up to three times, and rejects invalid records.
 
 ## Running the pipeline
 

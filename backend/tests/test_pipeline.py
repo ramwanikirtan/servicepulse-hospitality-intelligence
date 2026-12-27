@@ -39,10 +39,14 @@ from sqlalchemy.orm import Session
 
 from support import (
     DEMO_DATE,
+    PROVIDERS,
     dispose_test_engine,
     make_test_engine,
     make_test_settings,
+    provider_statuses,
     run_pipeline_for,
+    source_campaigns,
+    source_reservations,
 )
 
 YESTERDAY = DEMO_DATE - timedelta(days=1)
@@ -167,19 +171,11 @@ def test_backfill_syncs_all_dates_and_records_one_failed_run(backfilled) -> None
         for day, result in backfilled.results.items():
             assert result.business_date == day
             if day == FAULT_DATE:
-                assert result.provider_statuses == {
-                    "toast": "success",
-                    "opentable": "success",
-                    "google_ads": "failed",
-                }
+                assert result.provider_statuses == provider_statuses(google_ads="failed")
                 assert result.report_status == "incomplete"
                 assert result.missing_sources == ["google_ads"]
             else:
-                assert result.provider_statuses == {
-                    "toast": "success",
-                    "opentable": "success",
-                    "google_ads": "success",
-                }
+                assert result.provider_statuses == provider_statuses()
                 assert result.report_status == "complete"
                 assert result.missing_sources == []
 
@@ -197,7 +193,7 @@ def test_backfill_syncs_all_dates_and_records_one_failed_run(backfilled) -> None
         assert incomplete is not None
         assert incomplete.status == "incomplete"
         assert incomplete.missing_sources == ["google_ads"]
-        assert incomplete.successful_sources == ["opentable", "toast"]
+        assert incomplete.successful_sources == sorted(set(PROVIDERS) - {"google_ads"})
 
         statement_keys = {statement.metric_key for statement in incomplete.statements}
         assert "missing_source_google_ads" in statement_keys
@@ -232,12 +228,13 @@ def test_backfill_syncs_all_dates_and_records_one_failed_run(backfilled) -> None
             backfilled.dataset["toast"]["orders"]
         )
         assert session.scalar(select(func.count(Reservation.id))) == len(
-            backfilled.dataset["opentable"]["reservations"]
+            source_reservations(backfilled.dataset)
         )
         successful_campaigns = [
             campaign
-            for campaign in backfilled.dataset["google_ads"]["campaigns"]
+            for campaign in source_campaigns(backfilled.dataset)
             if campaign["business_date"] != FAULT_DATE.isoformat()
+            or campaign["campaign_id"].startswith("meta-")
         ]
         assert session.scalar(select(func.count(AdPerformance.id))) == len(successful_campaigns)
         assert session.scalar(select(func.count(PipelineLock.name))) == 0
@@ -370,7 +367,7 @@ def test_demo_data_alerts_and_overview_rules(backfilled) -> None:
         group_ads = ads_for_date(session, YESTERDAY)
         raw_ads = [
             row
-            for row in backfilled.dataset["google_ads"]["campaigns"]
+            for row in source_campaigns(backfilled.dataset)
             if row["business_date"] == YESTERDAY.isoformat()
         ]
         raw_spend = sum((Decimal(row["spend"]) for row in raw_ads), Decimal("0"))
@@ -389,7 +386,7 @@ def test_demo_data_alerts_and_overview_rules(backfilled) -> None:
         # Expected covers is the summed party size of non-cancelled reservations for today.
         raw_today = [
             row
-            for row in backfilled.dataset["opentable"]["reservations"]
+            for row in source_reservations(backfilled.dataset)
             if row["business_date"] == DEMO_DATE.isoformat() and row["status"] != "cancelled"
         ]
         expected_total = sum(row["party_size"] for row in raw_today)
@@ -471,11 +468,7 @@ def test_refunds_use_original_business_date_and_rerun_is_idempotent(
     assert mock_client.post("/control/dataset", json=_tiny_dataset()).status_code == 200
     day = date(2026, 3, 28)
     first = run_pipeline_for(db_engine, mock_client, test_settings, day)
-    assert first.provider_statuses == {
-        "toast": "success",
-        "opentable": "success",
-        "google_ads": "success",
-    }
+    assert first.provider_statuses == provider_statuses()
     assert first.report_status == "complete"
 
     with Session(db_engine) as session:
@@ -512,7 +505,7 @@ def test_refunds_use_original_business_date_and_rerun_is_idempotent(
         assert counts_before["refunds"] == 1
         assert counts_before["reservations"] == 1
         assert counts_before["ads"] == 1
-        assert counts_before["sync_runs"] == 3
+        assert counts_before["sync_runs"] == 6
         assert counts_before["alerts"] == 0
 
     second = run_pipeline_for(db_engine, mock_client, test_settings, day)
@@ -529,7 +522,7 @@ def test_refunds_use_original_business_date_and_rerun_is_idempotent(
         }
         for key in ("orders", "refunds", "reservations", "ads", "reports", "alerts"):
             assert counts_after[key] == counts_before[key], key
-        assert counts_after["sync_runs"] == counts_before["sync_runs"] + 3
+        assert counts_after["sync_runs"] == counts_before["sync_runs"] + 6
         order = session.scalar(select(Order))
         assert order is not None
         assert order.gross_sales == Decimal("100.00")
@@ -594,11 +587,7 @@ def test_partial_failure_marks_report_incomplete_and_rerun_heals(
     assert fault.status_code == 200
 
     failed = run_pipeline_for(db_engine, mock_client, test_settings, day)
-    assert failed.provider_statuses == {
-        "toast": "success",
-        "opentable": "success",
-        "google_ads": "failed",
-    }
+    assert failed.provider_statuses == provider_statuses(google_ads="failed")
     assert failed.report_status == "incomplete"
     assert failed.missing_sources == ["google_ads"]
     assert mock_client.delete("/control/faults").status_code == 200
@@ -608,7 +597,7 @@ def test_partial_failure_marks_report_incomplete_and_rerun_heals(
         assert report is not None
         assert report.status == "incomplete"
         assert report.missing_sources == ["google_ads"]
-        assert report.successful_sources == ["opentable", "toast"]
+        assert report.successful_sources == ["meta_ads", "opentable", "quickbooks", "resy", "toast"]
         failed_runs = list(
             session.scalars(
                 select(SyncRun).where(SyncRun.provider == "google_ads", SyncRun.status == "failed")
@@ -634,11 +623,7 @@ def test_partial_failure_marks_report_incomplete_and_rerun_heals(
         assert overview.report_status == "incomplete"
 
     healed = run_pipeline_for(db_engine, mock_client, test_settings, day)
-    assert healed.provider_statuses == {
-        "toast": "success",
-        "opentable": "success",
-        "google_ads": "success",
-    }
+    assert healed.provider_statuses == provider_statuses()
     assert healed.report_status == "complete"
     assert healed.missing_sources == []
 
@@ -647,7 +632,7 @@ def test_partial_failure_marks_report_incomplete_and_rerun_heals(
         assert report is not None
         assert report.status == "complete"
         assert report.missing_sources == []
-        assert report.successful_sources == ["google_ads", "opentable", "toast"]
+        assert report.successful_sources == sorted(PROVIDERS)
         assert (
             session.scalar(
                 select(func.count(SyncRun.id)).where(
@@ -685,11 +670,7 @@ def test_pipeline_lock_blocks_concurrent_run_and_expired_lock_is_reclaimed(
     release_lock(db_engine, PIPELINE_LOCK_NAME, "fresh")
 
     result = run_pipeline_for(db_engine, mock_client, test_settings, date(2026, 3, 28))
-    assert result.provider_statuses == {
-        "toast": "success",
-        "opentable": "success",
-        "google_ads": "success",
-    }
+    assert result.provider_statuses == provider_statuses()
     with Session(db_engine) as session:
         assert session.scalar(select(func.count(PipelineLock.name))) == 0
 
@@ -866,7 +847,7 @@ def test_running_sync_does_not_hide_the_last_finished_outcome(db_engine) -> None
         assert sync_freshness(session, day, ["toast"]) == (["toast"], [])
 
 
-@pytest.mark.parametrize("providers", [["resy"], []])
+@pytest.mark.parametrize("providers", [["stripe"], []])
 def test_pipeline_provider_subset_rejects_unknown_or_empty_selection(
     db_engine, mock_client: TestClient, test_settings, providers: list[str]
 ) -> None:
@@ -898,7 +879,7 @@ def test_pipeline_provider_subset_runs_only_requested_provider(
     )
     assert result.provider_statuses == {"google_ads": "success"}
     assert result.report_status == "incomplete"
-    assert result.missing_sources == ["toast", "opentable"]
+    assert result.missing_sources == ["toast", "opentable", "resy", "meta_ads"]
     with Session(db_engine) as session:
         runs = list(session.scalars(select(SyncRun)))
         assert [(run.provider, run.status) for run in runs] == [("google_ads", "success")]

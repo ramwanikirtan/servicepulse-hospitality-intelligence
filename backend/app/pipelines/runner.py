@@ -12,7 +12,10 @@ from sqlalchemy.orm import Session
 from app.connectors import (
     BaseConnector,
     GoogleAdsConnector,
+    MetaAdsConnector,
     OpenTableConnector,
+    QuickBooksConnector,
+    ResyConnector,
     ToastConnector,
 )
 from app.core.config import Settings, get_settings
@@ -21,6 +24,7 @@ from app.models import DailyReport, SyncRun
 from app.pipelines.upsert import (
     get_location_map,
     upsert_ads,
+    upsert_expenses,
     upsert_orders,
     upsert_reservations,
 )
@@ -48,6 +52,9 @@ CONNECTORS: dict[str, type[BaseConnector]] = {
     "toast": ToastConnector,
     "opentable": OpenTableConnector,
     "google_ads": GoogleAdsConnector,
+    "resy": ResyConnector,
+    "meta_ads": MetaAdsConnector,
+    "quickbooks": QuickBooksConnector,
 }
 
 
@@ -62,6 +69,7 @@ UPSERTERS = {
     "orders": upsert_orders,
     "reservations": upsert_reservations,
     "ads": upsert_ads,
+    "expenses": upsert_expenses,
 }
 
 

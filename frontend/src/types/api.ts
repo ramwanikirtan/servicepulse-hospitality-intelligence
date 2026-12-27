@@ -161,6 +161,7 @@ export interface ReservationResponse {
 }
 
 export interface CampaignMetric {
+  provider: string;
   campaign_id: string;
   campaign_name: string;
   location: string;

@@ -404,6 +404,7 @@ def campaigns_for_date(
 ) -> list[dict[str, object]]:
     stmt = (
         select(
+            AdPerformance.provider,
             AdPerformance.campaign_id,
             func.max(AdPerformance.campaign_name),
             func.max(AdPerformance.location_id),
@@ -413,13 +414,14 @@ def campaigns_for_date(
             func.sum(AdPerformance.attributed_revenue),
         )
         .where(AdPerformance.business_date == business_date)
-        .group_by(AdPerformance.campaign_id)
+        .group_by(AdPerformance.provider, AdPerformance.campaign_id)
     )
     if location_id is not None:
         stmt = stmt.where(AdPerformance.location_id == location_id)
     stmt = stmt.order_by(func.sum(AdPerformance.spend).desc())
     campaigns: list[dict[str, object]] = []
     for (
+        provider,
         campaign_id,
         campaign_name,
         location_id_row,
@@ -434,6 +436,7 @@ def campaigns_for_date(
         cpc = (spend_d / Decimal(int(clicks or 0))) if clicks else None
         campaigns.append(
             {
+                "provider": provider,
                 "campaign_id": campaign_id,
                 "campaign_name": campaign_name,
                 "location_id": location_id_row,

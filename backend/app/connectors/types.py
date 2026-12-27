@@ -60,6 +60,18 @@ class NormalizedAdPerformance:
 
 
 @dataclass(frozen=True)
+class NormalizedExpense:
+    provider: str
+    external_id: str
+    location_slug: str
+    business_date: date
+    category: str
+    vendor: str
+    amount: Decimal
+    currency: str
+
+
+@dataclass(frozen=True)
 class FetchResult:
     records: list[object]
     pages_fetched: int

@@ -150,6 +150,10 @@ export function sourceLabel(source: string): string {
       return "OpenTable";
     case "google_ads":
       return "Google Ads";
+    case "meta_ads":
+      return "Meta Ads";
+    case "quickbooks":
+      return "QuickBooks";
     default:
       return titleCase(source);
   }

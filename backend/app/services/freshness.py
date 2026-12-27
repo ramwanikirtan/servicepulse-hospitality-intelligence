@@ -28,3 +28,22 @@ def sync_freshness(
     successful = sorted(provider for provider, status in latest.items() if status == "success")
     missing = [source for source in required_sources if source not in successful]
     return successful, missing
+
+
+def dates_with_all_sources(
+    session: Session, date_from: date, date_to: date, sources: list[str]
+) -> set[date]:
+    """Dates on which every given source has synced successfully at least once."""
+    rows = session.execute(
+        select(SyncRun.business_date, SyncRun.provider)
+        .where(
+            SyncRun.business_date.between(date_from, date_to),
+            SyncRun.provider.in_(sources),
+            SyncRun.status == "success",
+        )
+        .distinct()
+    ).all()
+    synced: dict[date, set[str]] = {}
+    for business_date, provider in rows:
+        synced.setdefault(business_date, set()).add(provider)
+    return {day for day, providers in synced.items() if providers == set(sources)}

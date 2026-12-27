@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     connector_max_pages: int = 200
 
     backfill_days: int = 90
-    required_sources: str = "toast,opentable,google_ads"
+    required_sources: str = "toast,opentable,google_ads,resy,meta_ads"
     pipeline_lock_ttl_seconds: int = 600
 
     cors_origins: str = "http://localhost:3000,http://localhost:5173"

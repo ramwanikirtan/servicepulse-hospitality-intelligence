@@ -45,6 +45,9 @@ describe("format helpers", () => {
     expect(sourceLabel("toast")).toBe("Toast");
     expect(sourceLabel("opentable")).toBe("OpenTable");
     expect(sourceLabel("google_ads")).toBe("Google Ads");
+    expect(sourceLabel("resy")).toBe("Resy");
+    expect(sourceLabel("meta_ads")).toBe("Meta Ads");
+    expect(sourceLabel("quickbooks")).toBe("QuickBooks");
   });
 
   it("formats a metric using its stored unit", () => {

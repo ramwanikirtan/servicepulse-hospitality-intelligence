@@ -270,3 +270,30 @@ records what was chosen and why, so it can be explained in a review.
   `run_group_id` and only reports success once every provider row has finished.
 - **Colours:** teal for actions and charts, indigo for a second series, amber and
   red only for warnings. A revenue fall is red only past the 15% alert threshold.
+
+## Remaining providers (Stage 5)
+
+- **Each provider keeps its own field names.** Resy sends `venue`, `num_seats` and
+  statuses such as `finished`; Meta sends `amount_spent` and `purchase_value`. The
+  connector translates them, so metrics never need to know the provider.
+- **Shared fetch, separate mapping.** Resy and OpenTable share
+  `ReservationConnector`; Meta Ads and Google Ads share `AdsConnector`. Each
+  subclass only defines its path and field mapping.
+- **`resy` and `meta_ads` are now required sources; `quickbooks` is not.** Resy
+  bookings count towards covers, no-shows and capacity, and Meta spend counts
+  towards ROAS, so a missing one makes the report incomplete. Expenses are stored
+  in the new `expenses` table and visible in sync history, but no KPI uses them. A
+  QuickBooks failure still raises an integration alert.
+- **Bookings from the two platforms are added together.** They are treated as
+  different guests; the same party booking on both would be counted twice.
+- **Campaigns are identified by provider and campaign ID**, so equal IDs on two ad
+  platforms stay separate rows.
+- **The marketing trend leaves a gap when a required ad platform never synced that
+  day.** Showing only the other platform's spend would look like a real fall. The
+  figures for a selected incomplete date are still shown, under the incomplete
+  data banner.
+- **New demo data uses its own random streams**, so Toast, OpenTable and Google Ads
+  data and all five alert scenarios are unchanged.
+- **Older databases need the new providers' history.** The seed script now backfills
+  again if any provider has no sync for yesterday; this is safe because every write
+  is an upsert.

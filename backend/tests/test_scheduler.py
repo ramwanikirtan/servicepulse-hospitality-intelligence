@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from support import make_test_settings
+from support import make_test_settings, provider_statuses
 
 
 def no_demo_settings(**overrides) -> Settings:
@@ -74,15 +74,11 @@ def test_run_scheduled_pipeline_processes_day_before_demo_date(
         client=mock_client,
     )
     assert result.business_date == date(2026, 3, 28)
-    assert result.provider_statuses == {
-        "toast": "success",
-        "opentable": "success",
-        "google_ads": "success",
-    }
+    assert result.provider_statuses == provider_statuses()
     assert result.report_status == "complete"
     with Session(db_engine) as session:
         runs = list(session.scalars(select(SyncRun)))
-        assert len(runs) == 3
+        assert len(runs) == 6
         assert {run.trigger for run in runs} == {"schedule"}
         assert {run.business_date for run in runs} == {date(2026, 3, 28)}
 
@@ -104,7 +100,7 @@ def test_run_scheduled_pipeline_uses_real_london_day_when_demo_date_unset(
     assert result.report_status == "complete"
     with Session(db_engine) as session:
         runs = list(session.scalars(select(SyncRun)))
-        assert len(runs) == 3
+        assert len(runs) == 6
         assert {run.trigger for run in runs} == {"schedule"}
         assert {run.business_date for run in runs} == {date(2026, 3, 29)}
 

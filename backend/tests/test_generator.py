@@ -6,6 +6,8 @@ from decimal import Decimal
 from app.core.constants import LOCATION_CAPACITY
 from app.seeding.generator import generate_dataset
 
+from support import source_campaigns, source_reservations
+
 DEMO_DATE = date(2026, 3, 29)
 
 
@@ -17,8 +19,8 @@ def _net(order: dict) -> Decimal:
 def test_dataset_shape_covers_90_days_and_future_reservations() -> None:
     dataset = generate_dataset(DEMO_DATE)
     orders = dataset["toast"]["orders"]
-    reservations = dataset["opentable"]["reservations"]
-    campaigns = dataset["google_ads"]["campaigns"]
+    reservations = source_reservations(dataset)
+    campaigns = source_campaigns(dataset)
 
     order_dates = sorted({date.fromisoformat(order["business_date"]) for order in orders})
     assert len(order_dates) == 90
@@ -61,8 +63,8 @@ def test_every_generated_order_splits_food_and_beverage_exactly() -> None:
 def test_demo_scenarios_trigger_in_raw_dataset() -> None:
     dataset = generate_dataset(DEMO_DATE)
     orders = dataset["toast"]["orders"]
-    reservations = dataset["opentable"]["reservations"]
-    campaigns = dataset["google_ads"]["campaigns"]
+    reservations = source_reservations(dataset)
+    campaigns = source_campaigns(dataset)
     yesterday = DEMO_DATE - timedelta(days=1)
     prior_week = yesterday - timedelta(days=7)
 
@@ -122,3 +124,17 @@ def test_demo_scenarios_trigger_in_raw_dataset() -> None:
         if refund["created_at"][:10] > order["business_date"]
     ]
     assert late_refunds, "expected at least one refund processed after the order date"
+
+
+def test_new_providers_cover_the_same_days_with_unique_ids() -> None:
+    dataset = generate_dataset(DEMO_DATE)
+    history = {(DEMO_DATE - timedelta(days=offset)).isoformat() for offset in range(1, 91)}
+    bookings = dataset["resy"]["reservations"]
+    campaigns = dataset["meta_ads"]["campaigns"]
+    expenses = dataset["quickbooks"]["expenses"]
+    assert {row["business_date"] for row in campaigns} == history
+    assert {row["business_date"] for row in expenses} == history
+    assert history < {row["business_date"] for row in bookings}
+    assert len({row["id"] for row in bookings}) == len(bookings)
+    assert len({row["id"] for row in expenses}) == len(expenses)
+    assert {row["currency"] for row in campaigns + expenses} == {"GBP"}

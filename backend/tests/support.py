@@ -25,6 +25,54 @@ from sqlalchemy.pool import StaticPool
 
 DEMO_DATE = date(2026, 3, 29)
 TEST_DATABASE_URL_ENV = "TEST_DATABASE_URL"
+PROVIDERS = ["toast", "opentable", "google_ads", "resy", "meta_ads", "quickbooks"]
+REQUIRED_SOURCES = ["toast", "opentable", "google_ads", "resy", "meta_ads"]
+RESY_STATUSES = {
+    "booked": "confirmed",
+    "finished": "seated",
+    "no_show": "no_show",
+    "cancelled": "cancelled",
+}
+
+
+def provider_statuses(**overrides: str) -> dict[str, str]:
+    """Every provider succeeded, apart from the given overrides."""
+    return {provider: "success" for provider in PROVIDERS} | overrides
+
+
+def source_reservations(dataset: dict[str, Any]) -> list[dict[str, Any]]:
+    """Raw bookings from both providers, using OpenTable's field names."""
+    return dataset["opentable"]["reservations"] + [
+        {
+            "id": row["id"],
+            "location": row["venue"],
+            "business_date": row["business_date"],
+            "reservation_time": row["starts_at"],
+            "service": row["shift"],
+            "party_size": row["num_seats"],
+            "status": RESY_STATUSES[row["status"]],
+            "source": row["channel"],
+        }
+        for row in dataset["resy"]["reservations"]
+    ]
+
+
+def source_campaigns(dataset: dict[str, Any]) -> list[dict[str, Any]]:
+    """Raw campaign rows from both ad platforms, using Google Ads' field names."""
+    return dataset["google_ads"]["campaigns"] + [
+        {
+            "campaign_id": row["campaign_id"],
+            "campaign_name": row["campaign_name"],
+            "location": row["location"],
+            "business_date": row["business_date"],
+            "impressions": row["impressions"],
+            "clicks": row["link_clicks"],
+            "spend": row["amount_spent"],
+            "attributed_revenue": row["purchase_value"],
+            "currency": row["currency"],
+        }
+        for row in dataset["meta_ads"]["campaigns"]
+    ]
 
 
 def make_test_settings(**overrides: Any) -> Settings:
@@ -38,7 +86,7 @@ def make_test_settings(**overrides: Any) -> Settings:
         "connector_max_attempts": 3,
         "connector_page_size": 2,
         "connector_max_pages": 200,
-        "required_sources": "toast,opentable,google_ads",
+        "required_sources": "toast,opentable,google_ads,resy,meta_ads",
         "pipeline_lock_ttl_seconds": 600,
     }
     values.update(overrides)

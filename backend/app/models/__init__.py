@@ -151,6 +151,33 @@ class AdPerformance(Base):
     location: Mapped[Location] = relationship()
 
 
+class Expense(Base):
+    __tablename__ = "expenses"
+    __table_args__ = (
+        UniqueConstraint("provider", "external_id", name="uq_expenses_provider_external_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False, default="quickbooks")
+    external_id: Mapped[str] = mapped_column(String(160), nullable=False)
+    location_id: Mapped[int] = mapped_column(
+        ForeignKey("locations.id"), nullable=False, index=True
+    )
+    business_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    category: Mapped[str] = mapped_column(String(32), nullable=False)
+    vendor: Mapped[str] = mapped_column(String(255), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="GBP")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=now_utc
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=now_utc, onupdate=now_utc
+    )
+
+    location: Mapped[Location] = relationship()
+
+
 class SyncRun(Base):
     __tablename__ = "sync_runs"
     __table_args__ = (Index("ix_sync_runs_provider_date", "provider", "business_date"),)

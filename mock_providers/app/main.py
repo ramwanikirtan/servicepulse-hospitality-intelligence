@@ -7,7 +7,16 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-PROVIDERS = ("toast", "opentable", "google_ads")
+# Each provider serves one collection; the second value is its ID field.
+DATASETS = {
+    "toast": ("orders", "id"),
+    "opentable": ("reservations", "id"),
+    "google_ads": ("campaigns", "campaign_id"),
+    "resy": ("reservations", "id"),
+    "meta_ads": ("campaigns", "campaign_id"),
+    "quickbooks": ("expenses", "id"),
+}
+PROVIDERS = tuple(DATASETS)
 
 
 class FaultRequest(BaseModel):
@@ -21,56 +30,34 @@ class MockStore:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._orders: dict[str, list[dict[str, Any]]] = {}
-        self._reservations: dict[str, list[dict[str, Any]]] = {}
-        self._campaigns: dict[str, list[dict[str, Any]]] = {}
+        self._data: dict[str, dict[str, list[dict[str, Any]]]] = {}
         self._faults: dict[str, dict[str, Any]] = {}
 
     def load_dataset(self, dataset: dict[str, Any]) -> dict[str, int]:
         if not isinstance(dataset, dict):
             raise ValueError("Dataset must be a JSON object")
 
-        toast = dataset.get("toast") or {}
-        opentable = dataset.get("opentable") or {}
-        google_ads = dataset.get("google_ads") or {}
-        orders = _require_list(toast.get("orders", []), "toast.orders")
-        reservations = _require_list(
-            opentable.get("reservations", []), "opentable.reservations"
-        )
-        campaigns = _require_list(
-            google_ads.get("campaigns", []), "google_ads.campaigns"
-        )
-
-        orders_by_date = _index_by_date(orders, "orders")
-        reservations_by_date = _index_by_date(reservations, "reservations")
-        campaigns_by_date = _index_by_date(campaigns, "campaigns")
+        data: dict[str, dict[str, list[dict[str, Any]]]] = {}
+        for provider, (collection, id_key) in DATASETS.items():
+            name = f"{provider}.{collection}"
+            items = _require_list((dataset.get(provider) or {}).get(collection, []), name)
+            data[provider] = _index_by_date(items, name, id_key)
 
         with self._lock:
-            self._orders = orders_by_date
-            self._reservations = reservations_by_date
-            self._campaigns = campaigns_by_date
+            self._data = data
             self._faults = {}
-        return {
-            "orders": len(orders),
-            "reservations": len(reservations),
-            "campaigns": len(campaigns),
-        }
+        return self.counts()
 
-    def orders_for(self, business_date: str) -> list[dict[str, Any]]:
+    def rows_for(self, provider: str, business_date: str) -> list[dict[str, Any]]:
         with self._lock:
-            return list(self._orders.get(business_date, []))
+            return list(self._data.get(provider, {}).get(business_date, []))
 
-    def reservations_between(self, date_from: str, date_to: str) -> list[dict[str, Any]]:
+    def rows_between(self, provider: str, date_from: str, date_to: str) -> list[dict[str, Any]]:
         with self._lock:
-            dates = sorted(d for d in self._reservations if date_from <= d <= date_to)
-            result: list[dict[str, Any]] = []
-            for day in dates:
-                result.extend(self._reservations[day])
-            return result
-
-    def campaigns_for(self, business_date: str) -> list[dict[str, Any]]:
-        with self._lock:
-            return list(self._campaigns.get(business_date, []))
+            by_date = self._data.get(provider, {})
+            return [
+                row for day in sorted(by_date) if date_from <= day <= date_to for row in by_date[day]
+            ]
 
     def set_fault(self, provider: str, status_code: int, times: int | None) -> None:
         with self._lock:
@@ -99,12 +86,12 @@ class MockStore:
             return int(fault["status_code"])
 
     def counts(self) -> dict[str, int]:
+        """Records per collection, summed over the providers that share it."""
         with self._lock:
-            return {
-                "orders": sum(len(v) for v in self._orders.values()),
-                "reservations": sum(len(v) for v in self._reservations.values()),
-                "campaigns": sum(len(v) for v in self._campaigns.values()),
-            }
+            totals = {collection: 0 for collection, _ in DATASETS.values()}
+            for provider, by_date in self._data.items():
+                totals[DATASETS[provider][0]] += sum(len(rows) for rows in by_date.values())
+            return totals
 
 
 def _require_list(value: Any, name: str) -> list[dict[str, Any]]:
@@ -119,17 +106,15 @@ def _require_list(value: Any, name: str) -> list[dict[str, Any]]:
 
 
 def _index_by_date(
-    items: list[dict[str, Any]], kind: str
+    items: list[dict[str, Any]], name: str, id_key: str
 ) -> dict[str, list[dict[str, Any]]]:
     index: dict[str, list[dict[str, Any]]] = {}
     for item in items:
-        business_date = item["business_date"]
-        id_key = "campaign_id" if kind == "campaigns" else "id"
         if not item.get(id_key):
-            raise ValueError(f"{kind} item is missing {id_key}")
-        index.setdefault(business_date, []).append(item)
+            raise ValueError(f"{name} item is missing {id_key}")
+        index.setdefault(item["business_date"], []).append(item)
     for bucket in index.values():
-        bucket.sort(key=lambda row: str(row.get("id") or row.get("campaign_id")))
+        bucket.sort(key=lambda row: str(row[id_key]))
     return index
 
 
@@ -207,16 +192,32 @@ def clear_faults() -> dict[str, Any]:
     return {"faults": {}}
 
 
+def _daily_page(provider: str, business_date: str, limit: int, cursor: str | None) -> Any:
+    fault = _fault_response(provider)
+    if fault is not None:
+        return fault
+    return _paginate(store.rows_for(provider, business_date), limit, cursor)
+
+
+def _range_page(
+    provider: str, date_from: str, date_to: str | None, limit: int, cursor: str | None
+) -> Any:
+    fault = _fault_response(provider)
+    if fault is not None:
+        return fault
+    end = date_to or date_from
+    if end < date_from:
+        raise HTTPException(status_code=400, detail="date_to must be on or after date_from")
+    return _paginate(store.rows_between(provider, date_from, end), limit, cursor)
+
+
 @app.get("/providers/toast/orders")
 def toast_orders(
     business_date: str = Query(...),
     limit: int = Query(25, ge=1, le=100),
     cursor: str | None = Query(None),
 ) -> Any:
-    fault = _fault_response("toast")
-    if fault is not None:
-        return fault
-    return _paginate(store.orders_for(business_date), limit, cursor)
+    return _daily_page("toast", business_date, limit, cursor)
 
 
 @app.get("/providers/opentable/reservations")
@@ -226,13 +227,17 @@ def opentable_reservations(
     limit: int = Query(25, ge=1, le=100),
     cursor: str | None = Query(None),
 ) -> Any:
-    fault = _fault_response("opentable")
-    if fault is not None:
-        return fault
-    end = date_to or date_from
-    if end < date_from:
-        raise HTTPException(status_code=400, detail="date_to must be on or after date_from")
-    return _paginate(store.reservations_between(date_from, end), limit, cursor)
+    return _range_page("opentable", date_from, date_to, limit, cursor)
+
+
+@app.get("/providers/resy/reservations")
+def resy_reservations(
+    date_from: str = Query(...),
+    date_to: str | None = Query(None),
+    limit: int = Query(25, ge=1, le=100),
+    cursor: str | None = Query(None),
+) -> Any:
+    return _range_page("resy", date_from, date_to, limit, cursor)
 
 
 @app.get("/providers/google_ads/campaigns")
@@ -241,7 +246,22 @@ def google_ads_campaigns(
     limit: int = Query(25, ge=1, le=100),
     cursor: str | None = Query(None),
 ) -> Any:
-    fault = _fault_response("google_ads")
-    if fault is not None:
-        return fault
-    return _paginate(store.campaigns_for(business_date), limit, cursor)
+    return _daily_page("google_ads", business_date, limit, cursor)
+
+
+@app.get("/providers/meta_ads/campaigns")
+def meta_ads_campaigns(
+    business_date: str = Query(...),
+    limit: int = Query(25, ge=1, le=100),
+    cursor: str | None = Query(None),
+) -> Any:
+    return _daily_page("meta_ads", business_date, limit, cursor)
+
+
+@app.get("/providers/quickbooks/expenses")
+def quickbooks_expenses(
+    business_date: str = Query(...),
+    limit: int = Query(25, ge=1, le=100),
+    cursor: str | None = Query(None),
+) -> Any:
+    return _daily_page("quickbooks", business_date, limit, cursor)

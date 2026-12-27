@@ -205,6 +205,7 @@ class ReservationResponse(BaseModel):
 
 
 class CampaignMetric(BaseModel):
+    provider: str
     campaign_id: str
     campaign_name: str
     location: str

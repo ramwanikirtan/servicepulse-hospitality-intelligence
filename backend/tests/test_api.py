@@ -16,10 +16,12 @@ from sqlalchemy.orm import Session
 
 from support import (
     DEMO_DATE,
+    REQUIRED_SOURCES,
     dispose_test_engine,
     make_test_engine,
     make_test_settings,
     run_pipeline_for,
+    source_reservations,
 )
 
 YESTERDAY = DEMO_DATE - timedelta(days=1)
@@ -142,7 +144,7 @@ def test_overview_defaults_metrics_and_expected_covers(seeded_api) -> None:
 
     today_reservations = [
         reservation
-        for reservation in seeded_api.dataset["opentable"]["reservations"]
+        for reservation in source_reservations(seeded_api.dataset)
         if reservation["business_date"] == DEMO_DATE.isoformat()
         and reservation["status"] != "cancelled"
     ]
@@ -165,7 +167,7 @@ def test_overview_location_filters(seeded_api) -> None:
     assert soho_body["location_comparison"][0]["location"] == "soho"
     soho_today = [
         row
-        for row in seeded_api.dataset["opentable"]["reservations"]
+        for row in source_reservations(seeded_api.dataset)
         if row["business_date"] == DEMO_DATE.isoformat()
         and row["status"] != "cancelled"
         and row["location"] == "soho"
@@ -229,12 +231,8 @@ def test_overview_empty_database_returns_na_and_warnings() -> None:
         assert body["metrics"]["no_shows"] is None
         assert body["expected_covers_today"]["total"] == 0
         assert body["freshness"]["is_stale"] is True
-        assert body["freshness"]["missing_sources"] == [
-            "toast",
-            "opentable",
-            "google_ads",
-        ]
-        assert len(body["warnings"]) == 3
+        assert body["freshness"]["missing_sources"] == REQUIRED_SOURCES
+        assert len(body["warnings"]) == 5
         assert body["report_status"] is None
         assert body["latest_successful_sync"] is None
         assert all(point["net_revenue"] is None for point in body["revenue_trend"])

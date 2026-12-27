@@ -35,6 +35,17 @@ CAMPAIGN_LABELS = {
     "search": "Search",
     "pmax": "Performance Max",
 }
+META_AD_BASES = {
+    "mayfair": (Decimal("140.00"), Decimal("4.2"), Decimal("1.8")),
+    "soho": (Decimal("110.00"), Decimal("3.0"), Decimal("1.4")),
+    "chelsea": (Decimal("60.00"), Decimal("1.40"), Decimal("1.3")),
+}
+# Typical daily cost per location: category -> (vendor, amount for Mayfair, Soho, Chelsea)
+EXPENSE_BASES = {
+    "food_cost": ("Harbour Lane Produce", (Decimal("980"), Decimal("720"), Decimal("540"))),
+    "labour": ("Payroll", (Decimal("1450"), Decimal("1050"), Decimal("820"))),
+    "utilities": ("Thameside Energy", (Decimal("130"), Decimal("95"), Decimal("75"))),
+}
 HISTORY_DAYS = 90
 
 
@@ -85,7 +96,115 @@ def generate_dataset(demo_date: date, days: int = HISTORY_DAYS, seed: int = SEED
         "toast": {"orders": orders},
         "opentable": {"reservations": reservations},
         "google_ads": {"campaigns": campaigns},
+        **_generate_additional_providers(demo_date, dates, seed),
     }
+
+
+def _generate_additional_providers(
+    demo_date: date, dates: list[date], seed: int
+) -> dict[str, Any]:
+    """Resy, Meta Ads and QuickBooks.
+
+    Each uses its own random stream, so adding a provider never changes the
+    data (or the demo scenarios) generated for the others.
+    """
+    resy_rng = random.Random(f"{seed}-resy")
+    meta_rng = random.Random(f"{seed}-meta_ads")
+    quickbooks_rng = random.Random(f"{seed}-quickbooks")
+    booking_dates = dates + [
+        demo_date + timedelta(days=offset) for offset in range(RESERVATION_FUTURE_DAYS + 1)
+    ]
+    return {
+        "resy": {
+            "reservations": [
+                row
+                for day in booking_dates
+                for location in LOCATION_ORDER
+                for row in _generate_resy_reservations(resy_rng, day, location, demo_date)
+            ]
+        },
+        "meta_ads": {
+            "campaigns": [
+                _generate_meta_campaign(meta_rng, day, location)
+                for day in dates
+                for location in LOCATION_ORDER
+            ]
+        },
+        "quickbooks": {
+            "expenses": [
+                row
+                for day in dates
+                for location in LOCATION_ORDER
+                for row in _generate_expenses(quickbooks_rng, day, location)
+            ]
+        },
+    }
+
+
+def _generate_resy_reservations(
+    rng: random.Random, day: date, location: str, demo_date: date
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for shift, start_hour, end_hour in (("lunch", 12, 14), ("dinner", 18, 21)):
+        for _ in range(rng.randint(1, 3)):
+            starts_at = local_to_utc(
+                day,
+                _local_time(rng.randint(start_hour, end_hour), rng.choice([0, 15, 30, 45])),
+                LOCATION_TIMEZONES[location],
+            )
+            status = "finished" if day < demo_date else "booked"
+            if rng.random() < 0.08:
+                status = "cancelled"
+            rows.append(
+                {
+                    "id": f"resy-{location}-{day.isoformat()}-{len(rows) + 1:03d}",
+                    "venue": location,
+                    "business_date": day.isoformat(),
+                    "starts_at": iso_utc(starts_at),
+                    "shift": shift,
+                    "num_seats": rng.choice([2, 2, 3, 4]),
+                    "status": status,
+                    "channel": rng.choice(["resy_app", "website"]),
+                }
+            )
+    return rows
+
+
+def _generate_meta_campaign(rng: random.Random, day: date, location: str) -> dict[str, Any]:
+    base_spend, base_roas, base_cpc = META_AD_BASES[location]
+    spend = _money(base_spend * Decimal(str(round(rng.uniform(0.90, 1.10), 2))))
+    clicks = max(1, int(spend / base_cpc))
+    return {
+        "campaign_id": f"meta-{location}-social",
+        "campaign_name": f"{location.title()} Social",
+        "location": location,
+        "business_date": day.isoformat(),
+        "impressions": clicks * rng.randint(40, 70),
+        "link_clicks": clicks,
+        "amount_spent": str(spend),
+        "purchase_value": str(
+            _money(spend * base_roas * Decimal(str(round(rng.uniform(0.92, 1.08), 2))))
+        ),
+        "currency": "GBP",
+    }
+
+
+def _generate_expenses(rng: random.Random, day: date, location: str) -> list[dict[str, Any]]:
+    position = LOCATION_ORDER.index(location)
+    return [
+        {
+            "id": f"qb-{location}-{day.isoformat()}-{category}",
+            "location": location,
+            "business_date": day.isoformat(),
+            "category": category,
+            "vendor": vendor,
+            "amount": str(
+                _money(amounts[position] * Decimal(str(round(rng.uniform(0.9, 1.1), 2))))
+            ),
+            "currency": "GBP",
+        }
+        for category, (vendor, amounts) in EXPENSE_BASES.items()
+    ]
 
 
 def _generate_orders(rng: random.Random, day: date, location: str) -> list[dict[str, Any]]:
