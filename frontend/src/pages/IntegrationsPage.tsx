@@ -4,6 +4,7 @@ import { useState } from "react";
 import { apiUrl } from "@/api/client";
 import { ApiContent } from "@/components/ApiContent";
 import { DataTable } from "@/components/DataTable";
+import { JobStatusCard } from "@/components/JobStatusCard";
 import { PageHeader } from "@/components/PageHeader";
 import { Section } from "@/components/Section";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -151,6 +152,8 @@ export function IntegrationsPage() {
           </div>
         )}
       </ApiContent>
+
+      <JobStatusCard />
 
       {integrations.data ? (
         <Section

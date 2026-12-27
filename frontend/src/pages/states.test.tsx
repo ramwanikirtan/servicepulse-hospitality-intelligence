@@ -189,3 +189,56 @@ describe("date filter and refresh", () => {
     expect(screen.queryByText("£8,184")).not.toBeInTheDocument();
   });
 });
+
+describe("nightly sync status", () => {
+  const run = {
+    run_group_id: "group-1",
+    trigger: "schedule",
+    business_date: "2026-03-28",
+    status: "success",
+    failed_providers: 0,
+    started_at: "2026-03-29T04:00:00Z",
+    finished_at: "2026-03-29T04:01:00Z",
+  };
+
+  it("shows a healthy scheduler with its next run and last success", async () => {
+    mockApi({
+      "/api/v1/sync-runs": [],
+      "/api/v1/jobs/status": {
+        scheduler: {
+          status: "healthy",
+          started_at: "2026-03-28T09:00:00Z",
+          last_seen_at: "2026-03-29T09:00:00Z",
+          next_run_at: "2026-03-30T04:00:00Z",
+        },
+        last_run: run,
+        last_success: run,
+        last_scheduled_run: run,
+      },
+    });
+    renderApp("/integrations");
+    expect(await screen.findByText("Healthy")).toBeInTheDocument();
+    expect(screen.getByText(/30 Mar 2026.*05:00/)).toBeInTheDocument();
+    expect(screen.getAllByText(/29 Mar 2026.*05:01.*28 Mar data/)).toHaveLength(2);
+  });
+
+  it("says plainly when the scheduler has stopped", async () => {
+    mockApi({
+      "/api/v1/sync-runs": [],
+      "/api/v1/jobs/status": {
+        scheduler: {
+          status: "stale",
+          started_at: "2026-03-28T09:00:00Z",
+          last_seen_at: "2026-03-28T10:00:00Z",
+          next_run_at: null,
+        },
+        last_run: null,
+        last_success: null,
+        last_scheduled_run: null,
+      },
+    });
+    renderApp("/integrations");
+    expect(await screen.findByText(/The scheduler is not running/)).toBeInTheDocument();
+    expect(screen.getByText("Not scheduled")).toBeInTheDocument();
+  });
+});

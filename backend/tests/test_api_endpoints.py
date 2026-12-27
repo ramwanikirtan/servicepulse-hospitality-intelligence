@@ -138,6 +138,7 @@ def test_api_paths_and_openapi(seeded_api) -> None:
         "/api/v1/reports/daily",
         "/api/v1/alerts",
         "/api/v1/integrations",
+        "/api/v1/jobs/status",
         "/api/v1/sync-runs",
     ]:
         assert path in paths

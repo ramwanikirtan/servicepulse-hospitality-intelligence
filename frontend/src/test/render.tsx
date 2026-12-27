@@ -28,6 +28,12 @@ const DEFAULTS: Record<string, Reply> = {
     latest_successful_sync: "2026-03-29T05:00:00Z",
     providers: [],
   },
+  "/api/v1/jobs/status": {
+    scheduler: { status: "never_started", started_at: null, last_seen_at: null, next_run_at: null },
+    last_run: null,
+    last_success: null,
+    last_scheduled_run: null,
+  },
 };
 
 /** Answer fetch() by path. Returning an HttpError produces that status. */

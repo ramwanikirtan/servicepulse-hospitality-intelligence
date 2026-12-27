@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import logging
 import sys
 from datetime import date, datetime, timedelta
 
@@ -10,10 +9,12 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings, get_settings
 from app.core.db import get_session_factory
-from app.core.time import business_today
+from app.core.logging import configure_logging
+from app.core.time import business_today, now_utc
 from app.pipelines.replay import replay_unresolved_failures
 from app.pipelines.runner import PipelineBusyError, PipelineResult, run_pipeline
-from app.scheduler import run_scheduler_cli
+from app.scheduler import next_run_at, run_scheduler_cli
+from app.services.monitoring import scheduler_health
 from app.services.reconciliation import reconcile
 
 RUN_COMMAND = "run"
@@ -21,6 +22,7 @@ BACKFILL_COMMAND = "backfill"
 REPLAY_COMMAND = "replay"
 RECONCILE_COMMAND = "reconcile"
 SCHEDULER_COMMAND = "scheduler"
+SCHEDULER_HEALTH_COMMAND = "scheduler-health"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -66,6 +68,10 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser(
         SCHEDULER_COMMAND,
         help="Run the nightly 05:00 scheduler in the configured timezone.",
+    )
+    subparsers.add_parser(
+        SCHEDULER_HEALTH_COMMAND,
+        help="Exit with 0 if the scheduler reported a recent heartbeat, otherwise 1.",
     )
     return parser
 
@@ -161,13 +167,20 @@ def main(
 ) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    settings = settings or get_settings()
+    configure_logging(settings.log_level)
 
     if args.command == SCHEDULER_COMMAND:
         return run_scheduler_cli(settings)
 
-    settings = settings or get_settings()
     factory = session_factory or get_session_factory()
+    if args.command == SCHEDULER_HEALTH_COMMAND:
+        with factory() as session:
+            moment = now or now_utc()
+            health = scheduler_health(session, next_run_at(moment, settings.timezone), moment)
+        print(f"Scheduler: {health.status}", flush=True)
+        return 0 if health.status == "healthy" else 1
+
     owns_client = client is None
     http_client = client or httpx.Client(timeout=settings.http_timeout_seconds)
     try:

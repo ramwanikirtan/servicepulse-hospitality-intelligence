@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime
 import pytest
 from app.core.config import Settings
 from app.core.time import business_today, default_business_date
-from app.models import SyncRun
+from app.models import SchedulerHeartbeat, SyncRun
 from app.pipelines.runner import PipelineBusyError, PipelineResult
 from app.scheduler import (
     next_run_at,
@@ -176,7 +176,7 @@ def test_scheduler_loop_logs_failures_and_keeps_running(
     assert log_text in caplog.text
 
 
-def test_run_scheduler_cli_returns_after_scheduler_stops(monkeypatch) -> None:
+def test_run_scheduler_cli_returns_after_scheduler_stops(db_engine, monkeypatch) -> None:
     captured = {}
 
     def fake_run_scheduler(settings: Settings, *, stop_event=None, **kwargs) -> None:
@@ -185,6 +185,10 @@ def test_run_scheduler_cli_returns_after_scheduler_stops(monkeypatch) -> None:
         stop_event.set()
 
     monkeypatch.setattr("app.scheduler.run_scheduler", fake_run_scheduler)
+    factory = make_session_factory(db_engine)
+    monkeypatch.setattr("app.scheduler.get_session_factory", lambda: factory)
     settings = make_test_settings()
     assert run_scheduler_cli(settings) == 0
     assert captured["settings"] == settings
+    with Session(db_engine) as session:
+        assert session.get(SchedulerHeartbeat, "nightly") is not None

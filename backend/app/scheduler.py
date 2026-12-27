@@ -13,6 +13,7 @@ from app.core.config import Settings, get_settings
 from app.core.db import get_session_factory
 from app.core.time import business_today, ensure_utc, get_zone, now_utc
 from app.pipelines.runner import PipelineBusyError, PipelineResult, run_pipeline
+from app.services.monitoring import heartbeat
 
 logger = logging.getLogger(__name__)
 
@@ -70,19 +71,19 @@ def run_scheduler(
     settings = settings or get_settings()
     stop = stop_event or threading.Event()
     logger.info(
-        "scheduler_started timezone=%s schedule=%02d:%02d",
-        settings.timezone,
-        SCHEDULE_HOUR,
-        SCHEDULE_MINUTE,
+        "scheduler_started",
+        extra={
+            "timezone": settings.timezone,
+            "schedule": f"{SCHEDULE_HOUR:02d}:{SCHEDULE_MINUTE:02d}",
+        },
     )
     while not stop.is_set():
         now = ensure_utc(current_time())
         next_run = next_run_at(now, settings.timezone)
         wait_seconds = max(0.0, (next_run - now).total_seconds())
         logger.info(
-            "scheduler_waiting next_run=%s wait_seconds=%.0f",
-            next_run.isoformat(),
-            wait_seconds,
+            "scheduler_waiting",
+            extra={"next_run": next_run, "wait_seconds": round(wait_seconds)},
         )
         if stop.wait(wait_seconds):
             break
@@ -90,17 +91,22 @@ def run_scheduler(
             result = runner(settings)
         except PipelineBusyError:
             logger.warning(
-                "scheduler_skipped_busy business_date=%s",
-                business_today(settings, now=next_run) - timedelta(days=1),
+                "scheduler_skipped_busy",
+                extra={
+                    "business_date": business_today(settings, now=next_run) - timedelta(days=1)
+                },
             )
         except Exception:
             logger.exception("scheduler_run_failed")
         else:
             logger.info(
-                "scheduler_run_complete business_date=%s report=%s providers=%s",
-                result.business_date,
-                result.report_status,
-                result.provider_statuses,
+                "scheduler_run_complete",
+                extra={
+                    "run_id": result.run_group_id,
+                    "business_date": result.business_date,
+                    "report_status": result.report_status,
+                    "providers": result.provider_statuses,
+                },
             )
     logger.info("scheduler_stopped")
 
@@ -110,7 +116,7 @@ def run_scheduler_cli(settings: Settings | None = None) -> int:
     stop_event = threading.Event()
 
     def request_stop(signum: int, _frame: object) -> None:
-        logger.info("scheduler_stop_requested signal=%s", signum)
+        logger.info("scheduler_stop_requested", extra={"signal": signum})
         stop_event.set()
 
     previous: dict[int, object] = {}
@@ -120,7 +126,8 @@ def run_scheduler_cli(settings: Settings | None = None) -> int:
         except (ValueError, OSError):
             continue
     try:
-        run_scheduler(settings, stop_event=stop_event)
+        with heartbeat(get_session_factory()):
+            run_scheduler(settings, stop_event=stop_event)
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)

@@ -328,3 +328,27 @@ class IntegrationResponse(BaseModel):
     report_status: str | None
     latest_successful_sync: datetime | None
     providers: list[ProviderIntegration]
+
+
+class SchedulerHealth(BaseModel):
+    status: Literal["healthy", "stale", "never_started"]
+    started_at: datetime | None
+    last_seen_at: datetime | None
+    next_run_at: datetime | None
+
+
+class JobRun(BaseModel):
+    run_group_id: str
+    trigger: str
+    business_date: date
+    status: Literal["running", "success", "failed"]
+    failed_providers: int
+    started_at: datetime
+    finished_at: datetime | None
+
+
+class JobStatusResponse(BaseModel):
+    scheduler: SchedulerHealth
+    last_run: JobRun | None
+    last_success: JobRun | None
+    last_scheduled_run: JobRun | None

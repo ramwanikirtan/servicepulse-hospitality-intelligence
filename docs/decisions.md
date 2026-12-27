@@ -314,3 +314,24 @@ records what was chosen and why, so it can be explained in a review.
 - **Records deleted at the provider are not deleted here.** Upserts only add or
   update, so reconcile reports the difference for a person to investigate. (Refunds
   are the exception: they are replaced with their order.)
+
+## Security and observability (Stage 7)
+
+- **All settings come from environment variables.** A test checks that
+  `.env.example` and `docker-compose.yml` list every setting. The committed
+  `servicepulse` database password is a demo value for the local container, whose
+  port is not published.
+- **Logs are JSON, one object per line**, written to stderr. Each provider sync logs
+  `run_id`, `provider`, `business_date`, `status`, `duration_ms`, `record_count`,
+  `attempts` and `error`; the same `run_id` is in `sync_runs.run_group_id`. Uvicorn's
+  access log keeps its own plain format.
+- **Passwords inside URLs are masked** in log lines and stored sync errors, and
+  `Settings` does not print `DATABASE_URL`.
+- **The scheduler writes a heartbeat to the database every 60 seconds.** It runs in a
+  separate container, so the API can only see it through the database. The heartbeat
+  has its own thread, so a long sync does not look like a dead scheduler. After three
+  minutes of silence it is `stale`.
+- **A heartbeat proves the process is alive, not that syncs succeed.** The Integrations
+  page therefore also shows the last run and the last run without failures.
+- **There is no login.** Anyone who can reach the API can start a sync or acknowledge
+  an alert, which is acceptable only for a local demo with simulated data.

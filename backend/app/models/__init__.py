@@ -270,6 +270,14 @@ class DailyReportStatement(Base):
     report: Mapped[DailyReport] = relationship(back_populates="statements")
 
 
+class SchedulerHeartbeat(Base):
+    __tablename__ = "scheduler_heartbeats"
+
+    name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class PipelineLock(Base):
     __tablename__ = "pipeline_locks"
 

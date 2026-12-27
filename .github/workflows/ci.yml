@@ -150,7 +150,10 @@ jobs:
 
           echo "checking scheduler service, CLI run and replay"
           docker compose ps --status running --services | grep -qx scheduler
+          docker compose exec -T scheduler python -m app.cli scheduler-health
+          curl -fsS http://localhost:8000/api/v1/jobs/status | grep '"status":"healthy"'
           docker compose exec -T backend python -m app.cli run
+          docker compose exec -T backend python -m app.cli reconcile --from 2026-03-28 --to 2026-03-28
           docker compose exec -T backend python -m app.cli replay
 
           for i in $(seq 1 30); do

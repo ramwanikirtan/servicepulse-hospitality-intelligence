@@ -5,7 +5,7 @@ import { titleCase } from "@/lib/format";
 
 /** Sync and report states always pair colour with an icon and a word. */
 export function StatusBadge({ status }: { status: string | null }) {
-  if (status === "success" || status === "complete") {
+  if (status === "success" || status === "complete" || status === "healthy") {
     return (
       <Badge variant="success">
         <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
@@ -13,7 +13,7 @@ export function StatusBadge({ status }: { status: string | null }) {
       </Badge>
     );
   }
-  if (status === "failed" || status === "incomplete") {
+  if (status === "failed" || status === "incomplete" || status === "stale") {
     return (
       <Badge variant={status === "failed" ? "destructive" : "warning"}>
         <CircleAlert className="h-3 w-3" aria-hidden="true" />

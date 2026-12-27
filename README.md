@@ -6,8 +6,7 @@ stores it in PostgreSQL, and a React dashboard shows daily performance, alerts
 and a morning briefing.
 
 **Status: work in progress.** The pipeline, scheduling, API, dashboard and all six
-provider integrations are in place; further data-quality checks, monitoring and
-documentation are still being added.
+provider integrations are in place; fuller documentation is still being added.
 
 **All providers are simulated.** A local mock HTTP service stands in for every
 provider. No real provider credentials are used and no live restaurant data is
@@ -63,6 +62,7 @@ The backend image contains a CLI (`python -m app.cli`):
 - `replay` — retry provider/date pairs whose latest recorded run failed.
 - `scheduler` — run the nightly 05:00 Europe/London scheduler. Docker Compose
   starts this as the separate `scheduler` service.
+- `scheduler-health` — exit 0 if the scheduler reported in the last three minutes.
 
 With Compose running: `docker compose exec backend python -m app.cli run`.
 From the `backend` directory locally: `python -m app.cli run`.
@@ -83,6 +83,7 @@ Read endpoints:
 - `GET /api/v1/marketing` — spend, attributed revenue, ROAS, CPC, clicks,
   impressions, campaigns and a 14-day trend
 - `GET /api/v1/reports/daily` — group-level deterministic report for a date
+- `GET /api/v1/jobs/status` — scheduler health, last run and last successful run
 - `GET /api/v1/alerts`, `GET /api/v1/integrations`, `GET /api/v1/sync-runs`
 
 Write endpoints:

@@ -274,3 +274,25 @@ export interface IntegrationResponse {
   latest_successful_sync: string | null;
   providers: ProviderIntegration[];
 }
+
+export interface JobRun {
+  run_group_id: string;
+  trigger: string;
+  business_date: string;
+  status: string;
+  failed_providers: number;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface JobStatusResponse {
+  scheduler: {
+    status: "healthy" | "stale" | "never_started";
+    started_at: string | null;
+    last_seen_at: string | null;
+    next_run_at: string | null;
+  };
+  last_run: JobRun | null;
+  last_success: JobRun | null;
+  last_scheduled_run: JobRun | null;
+}

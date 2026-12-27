@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -19,6 +20,7 @@ from app.connectors import (
     ToastConnector,
 )
 from app.core.config import Settings, get_settings
+from app.core.logging import redact
 from app.core.time import business_today, now_utc
 from app.models import DailyReport, SyncRun
 from app.pipelines.upsert import (
@@ -31,6 +33,8 @@ from app.pipelines.upsert import (
 from app.services.alerts import evaluate_alerts_for_date
 from app.services.locks import PIPELINE_LOCK_NAME, acquire_lock, release_lock
 from app.services.reports import refresh_daily_report
+
+logger = logging.getLogger(__name__)
 
 
 class PipelineBusyError(RuntimeError):
@@ -71,6 +75,24 @@ UPSERTERS = {
     "ads": upsert_ads,
     "expenses": upsert_expenses,
 }
+
+
+def _log_sync(run: SyncRun) -> None:
+    logger.log(
+        logging.ERROR if run.status == "failed" else logging.INFO,
+        "provider_sync_finished",
+        extra={
+            "run_id": run.run_group_id,
+            "provider": run.provider,
+            "business_date": run.business_date,
+            "status": run.status,
+            "duration_ms": run.duration_ms,
+            "record_count": run.records_upserted,
+            "pages": run.pages_fetched,
+            "attempts": run.attempts,  # HTTP requests, so one per page plus retries
+            "error": run.error_message,
+        },
+    )
 
 
 def run_pipeline(
@@ -161,9 +183,10 @@ def run_pipeline(
                 run.records_upserted = 0
                 run.pages_fetched = 0
                 run.attempts = int(getattr(exc, "attempts", 0) or 0)
-                run.error_message = str(exc)[:2000]
+                run.error_message = redact(str(exc))[:2000]
                 session.commit()
                 statuses[provider] = "failed"
+            _log_sync(run)
 
         alerts_evaluated = evaluate_alerts_for_date(session, business_date)
         if include_future:
@@ -177,6 +200,17 @@ def run_pipeline(
         report_status = report.status
         session.commit()
         finished_all = now_utc()
+        logger.info(
+            "pipeline_finished",
+            extra={
+                "run_id": run_group_id,
+                "business_date": business_date,
+                "trigger": trigger,
+                "report_status": report_status,
+                "missing_sources": missing_sources,
+                "duration_ms": int((finished_all - pipeline_started).total_seconds() * 1000),
+            },
+        )
         return PipelineResult(
             business_date=business_date,
             run_group_id=run_group_id,

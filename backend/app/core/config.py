@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,12 +14,14 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    app_name: str = "ServicePulse"
-    environment: str = "development"
     demo_date: date | None = None
     timezone: str = "Europe/London"
 
-    database_url: str = "postgresql+psycopg://servicepulse:servicepulse@localhost:5432/servicepulse"
+    # repr=False keeps the database password out of logs and error messages.
+    database_url: str = Field(
+        default="postgresql+psycopg://servicepulse:servicepulse@localhost:5432/servicepulse",
+        repr=False,
+    )
     mock_base_url: str = "http://localhost:8100"
 
     http_timeout_seconds: float = 10.0
@@ -32,6 +35,7 @@ class Settings(BaseSettings):
     required_sources: str = "toast,opentable,google_ads,resy,meta_ads"
     pipeline_lock_ttl_seconds: int = 600
 
+    log_level: str = "INFO"
     cors_origins: str = "http://localhost:3000,http://localhost:5173"
 
     @property
