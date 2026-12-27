@@ -13,9 +13,9 @@ records what was chosen and why, so it can be explained in a review.
   `Settings.demo_date` is therefore optional and defaults to `None`.
 - **Orders run through yesterday.** `DEMO_DATE - 1` is the default Overview
   date because it is the latest day with complete POS data. A run for yesterday
-  or later also syncs OpenTable for the next 14 days, because the nightly run only
-  processes yesterday and the briefing still needs today's bookings. Toast and
-  Google Ads return empty payloads for `DEMO_DATE`.
+  or later also syncs OpenTable and Resy for the next 14 days, because the nightly run only
+  processes yesterday and the briefing still needs today's bookings. Toast,
+  the ad platforms and QuickBooks return empty payloads for `DEMO_DATE`.
 - **Business dates are Europe/London; timestamps are stored in UTC.** Each
   location carries `Europe/London` as its timezone. A connector rejects an
   order/reservation whose payload `business_date` does not match the London
@@ -50,22 +50,21 @@ records what was chosen and why, so it can be explained in a review.
 
 - **One pipeline run at a time.** A `pipeline_locks` row named `pipeline` is
   inserted with `ON CONFLICT DO NOTHING` and a TTL of 10 minutes. A manual or
-  scheduled run that cannot acquire it fails with `PipelineBusyError` (the API
-  will map that to HTTP 409 when the manual-sync endpoint is added).
+  scheduled run that cannot acquire it fails with `PipelineBusyError`, which
+  the API returns as HTTP 409.
 - **Each provider is its own transaction.** A connector failure rolls back that
-  provider's URLs for the date, writes a `failed` `sync_runs` row after retries,
+  provider's records for the date, writes a `failed` `sync_runs` row after retries,
   and the pipeline continues with the other providers. A failed run keeps its
   error message and attempt count; history is never deleted.
 - **Alerts are deduplicated by rule + scope + business date.** Re-running
   updates the observed value and explanation but never touches
-  `acknowledged_at`. Alerts that stop triggering are not deleted in phase 1.
+  `acknowledged_at`. Alerts that stop triggering are not deleted.
 - **A report is incomplete when a required source's latest sync for that date
   is not a success.** A missing source or a final failed run both count, even
   if an earlier run that day succeeded; a later successful run (for example
-  through replay) heals it. Required sources in phase 1 are
-  `toast, opentable, google_ads`. Phase 4 adds `resy` and `meta_ads`; QuickBooks
-  is informational (expenses are shown in sync history only), so it is not
-  required for report freshness.
+  through replay) heals it. Required sources are `toast`,
+  `opentable`, `google_ads`, `resy` and `meta_ads`. QuickBooks is informational
+  (expenses are shown in sync history only), so it is not required.
 - **Daily reports are deterministic templates.** No LLM calls. Each statement
   stores its `metric_key`, optional numeric `metric_value`/unit and the text.
 - **Retry policy:** up to 3 attempts for network errors, 429 and 5xx; exponential
