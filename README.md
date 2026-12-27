@@ -13,9 +13,11 @@ Resy, Google Ads, Meta Ads and QuickBooks. The restaurants and figures are ficti
 **No login or demo credentials are needed.** The app is a local demo and has no user
 accounts; see [Limitations](#limitations).
 
-**Watch the 51-second demo** (with sound):
+**51-second demo:**
 
-[![Watch the ServicePulse demo video](docs/images/demo-video.png)](demo_video/servicepulse_demo_video.mp4)
+![ServicePulse demo: yesterday's results, the morning briefing, and a failed data source recovering](docs/images/demo.gif)
+
+[Download the video with sound](demo_video/servicepulse_demo_video.mp4?raw=true) (MP4, 3.3 MB)
 
 ![Overview page](docs/images/overview.png)
 
