@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from app.api.deps import get_db
+from app.core.config import get_settings
 from app.main import create_app
 from app.seeding.generator import generate_dataset
 from fastapi.testclient import TestClient
@@ -37,6 +38,9 @@ def make_api_client(engine) -> TestClient:
             session.close()
 
     application.dependency_overrides[get_db] = override_get_db
+    application.dependency_overrides[get_settings] = lambda: make_test_settings(
+        connector_page_size=25
+    )
     return TestClient(application)
 
 

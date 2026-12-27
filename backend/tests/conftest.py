@@ -4,7 +4,7 @@ import os
 from collections.abc import Generator
 
 import pytest
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from fastapi.testclient import TestClient
 from mock_providers.app.main import app as mock_app
 from mock_providers.app.main import store as mock_store
@@ -15,8 +15,9 @@ from support import dispose_test_engine, make_test_engine, make_test_settings
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    # Keep API tests deterministic when run locally without DEMO_DATE set.
-    os.environ.setdefault("DEMO_DATE", "2026-03-29")
+    # Keep API tests deterministic regardless of the shell date.
+    os.environ["DEMO_DATE"] = "2026-03-29"
+    get_settings.cache_clear()
 
 
 @pytest.fixture

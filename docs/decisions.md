@@ -163,3 +163,46 @@ records what was chosen and why, so it can be explained in a review.
 - **Seed script uses the same date helper.** With no `DEMO_DATE` and no
   `--demo-date`, `scripts/seed_data.py` uses the real `TIMEZONE` date as "today"
   instead of silently assuming 2026-03-29.
+
+## API and background runs (Stage 3)
+
+- **Read API:** `GET /api/v1/revenue`, `/reservations`, `/marketing`,
+  `/reports/daily`, `/alerts`, `/integrations` and `/sync-runs` sit alongside the
+  existing `/overview` and `/locations`. They default to
+  `default_business_date(settings)` (the day before `DEMO_DATE`, or the real
+  London date) and accept an explicit `business_date` filter. Revenue,
+  reservations, marketing and alerts also accept a `location` slug; an unknown
+  slug returns 404. Overview and locations keep their existing behavior.
+- **Revenue uses a lunch/dinner service split, not food versus beverage.** The
+  current order model only records `service` and has no item or beverage line
+  data, so the API exposes `service_split` for lunch and dinner and does not
+  invent a food/beverage metric. Hourly revenue is bucketed by `placed_at` in
+  `TIMEZONE`; the daily trend covers the selected date and the previous 13 days.
+- **Reports are group-level.** `/reports/daily` is filtered by date only, not
+  location, and returns 404 until a report exists. `POST /reports/generate`
+  refreshes that date idempotently using the same deterministic template builder
+  as the pipeline; statements keep `metric_key`, `metric_value`, `metric_unit`
+  and `text`.
+- **Alerts are listable and acknowledgeable.** `GET /alerts` filters by
+  `business_date`, `location`, `severity` and `acknowledged`; unknown locations
+  return 404. `POST /alerts/{id}/acknowledge` sets `acknowledged_at` once and
+  returns the existing timestamp on repeated calls; unknown IDs return 404.
+  The existing deduplication by rule + scope + business date is unchanged.
+- **Integrations and sync runs expose post-run state.** `/integrations` reports
+  required sources, each source's latest run and last successful sync, and data
+  warnings derived from the same latest-outcome freshness used by overview and
+  reports. `/sync-runs` lists runs newest first with date, provider, status and
+  `run_group_id` filters.
+- **Manual sync is best-effort FastAPI BackgroundTasks, not a durable queue.**
+  `POST /api/v1/sync-runs` validates the date, acquires the pipeline lock under a
+  new `run_group_id` before returning 202, and returns 409 without scheduling
+  work when the lock is busy. The background task runs the full pipeline with
+  that same `run_group_id` and `lock_owned=True`; the background wrapper owns
+  and releases the lock exactly once in its `finally` block, while `run_pipeline`
+  acquires/releases only when it is called without a pre-owned lock. Provider
+  failures are recorded as failed `sync_runs` rows and remain visible through
+  `/sync-runs` and `/integrations`; reports and alerts are refreshed after the
+  provider steps. Because this is in-process background work, a process restart
+  or crash after the 202 response can lose the accepted run; there is no durable
+  retry queue, and the lock TTL is the recovery bound. A restart can leave the
+  run to be retried with another POST or the CLI.

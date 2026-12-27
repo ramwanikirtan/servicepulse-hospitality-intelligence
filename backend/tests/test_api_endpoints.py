@@ -1,0 +1,608 @@
+from __future__ import annotations
+
+from datetime import timedelta
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+from app.api.deps import (
+    get_db,
+    get_pipeline_client_dep,
+    get_session_factory_dep,
+)
+from app.core.config import get_settings
+from app.main import create_app
+from app.seeding.generator import generate_dataset
+from app.services.locks import PIPELINE_LOCK_NAME, acquire_lock, release_lock
+from fastapi.testclient import TestClient
+from mock_providers.app.main import app as mock_app
+from mock_providers.app.main import store as mock_store
+from sqlalchemy.orm import Session, sessionmaker
+
+from support import (
+    DEMO_DATE,
+    dispose_test_engine,
+    make_api_client,
+    make_test_engine,
+    make_test_settings,
+    run_pipeline_for,
+)
+
+YESTERDAY = DEMO_DATE - timedelta(days=1)
+PRIOR_WEEK = YESTERDAY - timedelta(days=7)
+STALE_DATE = DEMO_DATE - timedelta(days=2)
+FUTURE_DATE = DEMO_DATE + timedelta(days=30)
+REQUIRED_SOURCES = ["toast", "opentable", "google_ads"]
+
+
+def _expected_net(orders) -> Decimal:
+    total = Decimal("0")
+    for order in orders:
+        total += (
+            Decimal(order["gross_sales"])
+            - Decimal(order["discounts"])
+            - sum((Decimal(refund["amount"]) for refund in order["refunds"]), Decimal("0"))
+        )
+    return total
+
+
+@pytest.fixture(scope="module")
+def seeded_api():
+    engine = make_test_engine()
+    settings = make_test_settings(connector_page_size=25)
+    dataset = generate_dataset(DEMO_DATE, days=14)
+    mock_store.load_dataset({})
+    mock_store.clear_faults()
+    with TestClient(mock_app, base_url="http://mock-providers") as mock_http:
+        assert mock_http.post("/control/dataset", json=dataset).status_code == 200
+        run_pipeline_for(engine, mock_http, settings, PRIOR_WEEK)
+        assert (
+            mock_http.post(
+                "/control/faults", json={"provider": "google_ads", "status_code": 500}
+            ).status_code
+            == 200
+        )
+        try:
+            run_pipeline_for(engine, mock_http, settings, STALE_DATE)
+        finally:
+            assert mock_http.delete("/control/faults").status_code == 200
+        run_pipeline_for(engine, mock_http, settings, YESTERDAY)
+        run_pipeline_for(engine, mock_http, settings, DEMO_DATE)
+    client = make_api_client(engine, settings=settings)
+    try:
+        yield SimpleNamespace(client=client, dataset=dataset, engine=engine)
+    finally:
+        dispose_test_engine(engine)
+        mock_store.load_dataset({})
+        mock_store.clear_faults()
+
+
+@pytest.fixture
+def write_api():
+    engine = make_test_engine()
+    settings = make_test_settings(connector_page_size=25)
+    dataset = generate_dataset(DEMO_DATE, days=3)
+    mock_store.load_dataset({})
+    mock_store.clear_faults()
+    mock_http = TestClient(mock_app, base_url="http://mock-providers")
+    try:
+        assert mock_http.post("/control/dataset", json=dataset).status_code == 200
+        application = create_app()
+
+        def override_get_db():
+            session = Session(engine, expire_on_commit=False)
+            try:
+                yield session
+            finally:
+                session.close()
+
+        application.dependency_overrides[get_db] = override_get_db
+        application.dependency_overrides[get_settings] = lambda: settings
+        application.dependency_overrides[get_pipeline_client_dep] = lambda: mock_http
+        application.dependency_overrides[
+            get_session_factory_dep
+        ] = lambda: sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
+        with TestClient(application) as client:
+            yield SimpleNamespace(
+                client=client,
+                mock_http=mock_http,
+                engine=engine,
+                settings=settings,
+                dataset=dataset,
+            )
+    finally:
+        mock_http.close()
+        mock_store.load_dataset({})
+        mock_store.clear_faults()
+        dispose_test_engine(engine)
+
+
+def test_api_paths_and_openapi(seeded_api) -> None:
+    client = seeded_api.client
+    assert client.get("/health").status_code == 200
+    assert client.get("/api/v1/locations").status_code == 200
+    openapi = client.get("/openapi.json")
+    assert openapi.status_code == 200
+    paths = openapi.json()["paths"]
+    for path in [
+        "/api/v1/overview",
+        "/api/v1/locations",
+        "/api/v1/revenue",
+        "/api/v1/reservations",
+        "/api/v1/marketing",
+        "/api/v1/reports/daily",
+        "/api/v1/alerts",
+        "/api/v1/integrations",
+        "/api/v1/sync-runs",
+    ]:
+        assert path in paths
+    assert "/api/v1/reports/generate" in paths
+    assert "/api/v1/sync-runs" in paths and "post" in paths["/api/v1/sync-runs"]
+    assert "/api/v1/reports/generate" in paths and "post" in paths["/api/v1/reports/generate"]
+    assert (
+        "/api/v1/alerts/{alert_id}/acknowledge" in paths
+        and "post" in paths["/api/v1/alerts/{alert_id}/acknowledge"]
+    )
+    docs = client.get("/docs")
+    assert docs.status_code == 200
+
+
+def test_revenue_metrics_match_source_data(seeded_api) -> None:
+    client = seeded_api.client
+    dataset = seeded_api.dataset
+    yesterday_orders = [
+        order
+        for order in dataset["toast"]["orders"]
+        if order["business_date"] == YESTERDAY.isoformat()
+    ]
+    expected_net = _expected_net(yesterday_orders)
+    expected_covers = sum(order["covers"] for order in yesterday_orders)
+
+    response = client.get("/api/v1/revenue", params={"business_date": YESTERDAY.isoformat()})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["business_date"] == YESTERDAY.isoformat()
+    assert body["currency"] == "GBP"
+    assert body["has_data"] is True
+    assert Decimal(str(body["summary"]["net_revenue"])) == expected_net
+    assert body["summary"]["completed_orders"] == len(yesterday_orders)
+    assert body["summary"]["covers"] == expected_covers
+
+    hourly_net = sum(
+        Decimal(str(row["net_revenue"]))
+        for row in body["hourly"]
+        if row["net_revenue"] is not None
+    )
+    assert hourly_net == expected_net
+    hourly_orders = sum(row["orders"] for row in body["hourly"])
+    assert hourly_orders == len(yesterday_orders)
+
+    service_net = sum(
+        Decimal(str(item["net_revenue"])) for item in body["service_split"]
+    )
+    service_covers = sum(item["covers"] or 0 for item in body["service_split"])
+    assert service_net == expected_net
+    assert service_covers == expected_covers
+
+    location_net = sum(
+        Decimal(str(item["net_revenue"])) for item in body["location_breakdown"]
+    )
+    assert location_net == expected_net
+
+    soho_orders = [o for o in yesterday_orders if o["location"] == "soho"]
+    soho_response = client.get(
+        "/api/v1/revenue",
+        params={"business_date": YESTERDAY.isoformat(), "location": "soho"},
+    )
+    assert soho_response.status_code == 200
+    soho_body = soho_response.json()
+    assert soho_body["location"] == "soho"
+    assert Decimal(str(soho_body["summary"]["net_revenue"])) == _expected_net(soho_orders)
+
+    unknown = client.get(
+        "/api/v1/revenue", params={"business_date": YESTERDAY.isoformat(), "location": "leeds"}
+    )
+    assert unknown.status_code == 404
+    assert "leeds" in unknown.json()["detail"]
+
+    today = client.get("/api/v1/revenue", params={"business_date": DEMO_DATE.isoformat()})
+    assert today.status_code == 200
+    assert today.json()["summary"]["net_revenue"] is None
+
+    bad_date = client.get("/api/v1/revenue", params={"business_date": "not-a-date"})
+    assert bad_date.status_code == 422
+
+
+def test_reservations_match_source_data(seeded_api) -> None:
+    client = seeded_api.client
+    dataset = seeded_api.dataset
+    yesterday_reservations = [
+        reservation
+        for reservation in dataset["opentable"]["reservations"]
+        if reservation["business_date"] == YESTERDAY.isoformat()
+    ]
+    expected_no_shows = sum(1 for r in yesterday_reservations if r["status"] == "no_show")
+    eligible = sum(
+        1 for r in yesterday_reservations if r["status"] in ("seated", "no_show")
+    )
+    expected_no_show_rate = (
+        round((Decimal(expected_no_shows) / Decimal(eligible)) * Decimal(100), 2)
+        if eligible
+        else None
+    )
+
+    response = client.get(
+        "/api/v1/reservations", params={"business_date": YESTERDAY.isoformat()}
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["summary"]["total_reservations"] == len(yesterday_reservations)
+    assert body["summary"]["total_covers"] == sum(r["party_size"] for r in yesterday_reservations)
+    assert body["summary"]["no_shows"] == expected_no_shows
+    expected_no_show_rate_body = (
+        float(expected_no_show_rate) if expected_no_show_rate is not None else None
+    )
+    assert body["summary"]["no_show_rate"] == expected_no_show_rate_body
+    assert body["summary"]["eligible_reservations"] == eligible
+
+    status_counts = {item["status"]: item["reservations"] for item in body["statuses"]}
+    for status in {"seated", "no_show", "cancelled", "confirmed"}:
+        expected = sum(1 for r in yesterday_reservations if r["status"] == status)
+        assert status_counts.get(status, 0) == expected
+
+    source_counts = {item["source"]: item["reservations"] for item in body["sources"]}
+    for source in {"website", "phone", "partner", "walk_in"}:
+        expected = sum(1 for r in yesterday_reservations if r["source"] == source)
+        assert source_counts.get(source, 0) == expected
+
+    slots = body["time_slots"]
+    assert slots == sorted(slots, key=lambda slot: slot["time_slot"])
+    assert sum(slot["reservations"] for slot in slots) == len(yesterday_reservations)
+
+    soho_reservations = [r for r in yesterday_reservations if r["location"] == "soho"]
+    soho_response = client.get(
+        "/api/v1/reservations",
+        params={"business_date": YESTERDAY.isoformat(), "location": "soho"},
+    )
+    assert soho_response.status_code == 200
+    assert soho_response.json()["summary"]["total_reservations"] == len(soho_reservations)
+
+    unknown = client.get(
+        "/api/v1/reservations",
+        params={"business_date": YESTERDAY.isoformat(), "location": "leeds"},
+    )
+    assert unknown.status_code == 404
+
+    empty = client.get("/api/v1/reservations", params={"business_date": FUTURE_DATE.isoformat()})
+    assert empty.status_code == 200
+    empty_body = empty.json()
+    assert empty_body["summary"]["total_reservations"] == 0
+    assert empty_body["summary"]["no_show_rate"] is None
+    assert empty_body["has_data"] is False
+
+
+def test_marketing_match_source_data(seeded_api) -> None:
+    client = seeded_api.client
+    dataset = seeded_api.dataset
+    yesterday_ads = [
+        ad
+        for ad in dataset["google_ads"]["campaigns"]
+        if ad["business_date"] == YESTERDAY.isoformat()
+    ]
+    expected_spend = sum(Decimal(ad["spend"]) for ad in yesterday_ads)
+    expected_attributed = sum(Decimal(ad["attributed_revenue"]) for ad in yesterday_ads)
+    expected_impressions = sum(ad["impressions"] for ad in yesterday_ads)
+    expected_clicks = sum(ad["clicks"] for ad in yesterday_ads)
+    expected_roas = (
+        (expected_attributed / expected_spend).quantize(Decimal("0.0001"))
+        if expected_spend > 0
+        else None
+    )
+
+    response = client.get("/api/v1/marketing", params={"business_date": YESTERDAY.isoformat()})
+    assert response.status_code == 200
+    body = response.json()
+    assert Decimal(str(body["summary"]["spend"])) == expected_spend
+    assert Decimal(str(body["summary"]["attributed_revenue"])) == expected_attributed
+    assert body["summary"]["impressions"] == expected_impressions
+    assert body["summary"]["clicks"] == expected_clicks
+    if expected_roas is not None:
+        assert Decimal(str(body["summary"]["roas"])) == expected_roas
+    else:
+        assert body["summary"]["roas"] is None
+    expected_campaign_ids = {ad["campaign_id"] for ad in yesterday_ads}
+    campaign_ids = {campaign["campaign_id"] for campaign in body["campaigns"]}
+    assert campaign_ids == expected_campaign_ids
+
+    soho_ads = [ad for ad in yesterday_ads if ad["location"] == "soho"]
+    soho_response = client.get(
+        "/api/v1/marketing",
+        params={"business_date": YESTERDAY.isoformat(), "location": "soho"},
+    )
+    assert soho_response.status_code == 200
+    assert Decimal(
+        str(soho_response.json()["summary"]["spend"])
+    ) == sum(Decimal(ad["spend"]) for ad in soho_ads)
+
+    unknown = client.get(
+        "/api/v1/marketing",
+        params={"business_date": YESTERDAY.isoformat(), "location": "leeds"},
+    )
+    assert unknown.status_code == 404
+
+    empty = client.get("/api/v1/marketing", params={"business_date": FUTURE_DATE.isoformat()})
+    assert empty.status_code == 200
+    empty_body = empty.json()
+    assert Decimal(str(empty_body["summary"]["spend"])) == Decimal("0")
+    assert empty_body["summary"]["roas"] is None
+    assert empty_body["has_data"] is False
+
+
+def test_daily_report_generation_and_refresh(seeded_api) -> None:
+    client = seeded_api.client
+
+    complete = client.get(
+        "/api/v1/reports/daily", params={"business_date": YESTERDAY.isoformat()}
+    )
+    assert complete.status_code == 200
+    assert complete.json()["status"] == "complete"
+    assert complete.json()["missing_sources"] == []
+    assert len(complete.json()["statements"]) > 0
+
+    stale = client.get(
+        "/api/v1/reports/daily", params={"business_date": STALE_DATE.isoformat()}
+    )
+    assert stale.status_code == 200
+    assert stale.json()["status"] == "incomplete"
+    assert stale.json()["missing_sources"] == ["google_ads"]
+    assert any(
+        statement["metric_key"] == "missing_source_google_ads"
+        for statement in stale.json()["statements"]
+    )
+
+    missing = client.get(
+        "/api/v1/reports/daily", params={"business_date": FUTURE_DATE.isoformat()}
+    )
+    assert missing.status_code == 404
+
+    generated = client.post(
+        "/api/v1/reports/generate", params={"business_date": FUTURE_DATE.isoformat()}
+    )
+    assert generated.status_code == 200
+    assert generated.json()["status"] == "incomplete"
+    assert generated.json()["missing_sources"] == REQUIRED_SOURCES
+    report_id = generated.json()["id"]
+    statement_count = len(generated.json()["statements"])
+
+    regenerated = client.post(
+        "/api/v1/reports/generate", params={"business_date": FUTURE_DATE.isoformat()}
+    )
+    assert regenerated.status_code == 200
+    assert regenerated.json()["id"] == report_id
+    assert len(regenerated.json()["statements"]) == statement_count
+
+    fetched = client.get(
+        "/api/v1/reports/daily", params={"business_date": FUTURE_DATE.isoformat()}
+    )
+    assert fetched.status_code == 200
+    assert fetched.json()["id"] == report_id
+
+
+def test_alerts_filters_and_acknowledgement(seeded_api) -> None:
+    client = seeded_api.client
+
+    yesterday_alerts = client.get(
+        "/api/v1/alerts", params={"business_date": YESTERDAY.isoformat()}
+    )
+    assert yesterday_alerts.status_code == 200
+    yesterday_body = yesterday_alerts.json()
+    rule_keys = {alert["rule_key"] for alert in yesterday_body}
+    assert "high_no_show_rate" in rule_keys
+    assert "revenue_decline" in rule_keys
+    assert "marketing_inefficiency" in rule_keys
+
+    soho_alerts = client.get(
+        "/api/v1/alerts",
+        params={"business_date": YESTERDAY.isoformat(), "location": "soho"},
+    )
+    assert soho_alerts.status_code == 200
+    assert all(alert["scope_key"] == "soho" for alert in soho_alerts.json())
+    assert any(
+        alert["rule_key"] == "high_no_show_rate" for alert in soho_alerts.json()
+    )
+
+    warning_alerts = client.get(
+        "/api/v1/alerts",
+        params={"business_date": YESTERDAY.isoformat(), "severity": "warning"},
+    )
+    assert warning_alerts.status_code == 200
+    assert all(alert["severity"] == "warning" for alert in warning_alerts.json())
+
+    unacknowledged = client.get(
+        "/api/v1/alerts",
+        params={"business_date": YESTERDAY.isoformat(), "acknowledged": "false"},
+    )
+    assert unacknowledged.status_code == 200
+    assert all(alert["acknowledged"] is False for alert in unacknowledged.json())
+
+    soho_alert = next(
+        alert
+        for alert in yesterday_body
+        if alert["rule_key"] == "high_no_show_rate" and alert["scope_key"] == "soho"
+    )
+    first_ack = client.post(f"/api/v1/alerts/{soho_alert['id']}/acknowledge")
+    assert first_ack.status_code == 200
+    assert first_ack.json()["acknowledged"] is True
+    acknowledged_at = first_ack.json()["acknowledged_at"]
+
+    second_ack = client.post(f"/api/v1/alerts/{soho_alert['id']}/acknowledge")
+    assert second_ack.status_code == 200
+    assert second_ack.json()["acknowledged_at"] == acknowledged_at
+
+    acknowledged = client.get(
+        "/api/v1/alerts",
+        params={"business_date": YESTERDAY.isoformat(), "acknowledged": "true"},
+    )
+    assert any(alert["id"] == soho_alert["id"] for alert in acknowledged.json())
+    still_unacknowledged = client.get(
+        "/api/v1/alerts",
+        params={"business_date": YESTERDAY.isoformat(), "acknowledged": "false"},
+    )
+    assert not any(
+        alert["id"] == soho_alert["id"] for alert in still_unacknowledged.json()
+    )
+
+    unknown = client.post("/api/v1/alerts/999999/acknowledge")
+    assert unknown.status_code == 404
+
+    stale_alerts = client.get(
+        "/api/v1/alerts", params={"business_date": STALE_DATE.isoformat()}
+    )
+    assert stale_alerts.status_code == 200
+    assert any(
+        alert["rule_key"] == "integration_failure"
+        and alert["scope_key"] == "google_ads"
+        for alert in stale_alerts.json()
+    )
+    stale_location_filtered = client.get(
+        "/api/v1/alerts",
+        params={"business_date": STALE_DATE.isoformat(), "location": "soho"},
+    )
+    assert stale_location_filtered.status_code == 200
+    assert not any(
+        alert["rule_key"] == "integration_failure"
+        for alert in stale_location_filtered.json()
+    )
+
+
+def test_sync_run_releases_preacquired_lock_once(write_api, monkeypatch) -> None:
+    from app.api.routes import sync_runs as sync_runs_module
+    from app.pipelines import runner as runner_module
+
+    client = write_api.client
+    engine = write_api.engine
+    calls: list[tuple[str, str]] = []
+    real_release_lock = sync_runs_module.release_lock
+
+    def spy_release_lock(bind, name, owner):
+        calls.append((name, owner))
+        return real_release_lock(bind, name, owner)
+
+    monkeypatch.setattr(sync_runs_module, "release_lock", spy_release_lock)
+    monkeypatch.setattr(runner_module, "release_lock", spy_release_lock)
+
+    response = client.post(
+        "/api/v1/sync-runs", params={"business_date": YESTERDAY.isoformat()}
+    )
+    assert response.status_code == 202
+    run_group_id = response.json()["run_group_id"]
+    assert calls == [(PIPELINE_LOCK_NAME, run_group_id)]
+
+    probe = acquire_lock(engine, PIPELINE_LOCK_NAME, "probe-owner", 600)
+    try:
+        assert probe is True
+    finally:
+        if probe:
+            release_lock(engine, PIPELINE_LOCK_NAME, "probe-owner")
+
+
+def test_sync_run_success_visible_through_api(write_api) -> None:
+    client = write_api.client
+    response = client.post(
+        "/api/v1/sync-runs", params={"business_date": YESTERDAY.isoformat()}
+    )
+    assert response.status_code == 202
+    body = response.json()
+    run_group_id = body["run_group_id"]
+    assert body["business_date"] == YESTERDAY.isoformat()
+    assert body["status"] == "accepted"
+
+    runs = client.get("/api/v1/sync-runs", params={"run_group_id": run_group_id}).json()
+    assert len(runs) == len(REQUIRED_SOURCES)
+    assert {run["provider"] for run in runs} == set(REQUIRED_SOURCES)
+    assert all(run["status"] == "success" for run in runs)
+    assert all(run["records_upserted"] > 0 for run in runs)
+
+    overview = client.get(
+        "/api/v1/overview", params={"business_date": YESTERDAY.isoformat()}
+    ).json()
+    assert overview["report_status"] == "complete"
+
+    integrations = client.get(
+        "/api/v1/integrations", params={"business_date": YESTERDAY.isoformat()}
+    ).json()
+    assert integrations["missing_sources"] == []
+    assert all(provider["latest_status"] == "success" for provider in integrations["providers"])
+
+
+def test_sync_run_failure_visible_through_api(write_api) -> None:
+    client = write_api.client
+    mock_http = write_api.mock_http
+    assert (
+        mock_http.post(
+            "/control/faults", json={"provider": "google_ads", "status_code": 500}
+        ).status_code
+        == 200
+    )
+    try:
+        response = client.post(
+            "/api/v1/sync-runs", params={"business_date": YESTERDAY.isoformat()}
+        )
+        assert response.status_code == 202
+        run_group_id = response.json()["run_group_id"]
+
+        runs = client.get(
+            "/api/v1/sync-runs", params={"run_group_id": run_group_id}
+        ).json()
+        providers = {run["provider"]: run for run in runs}
+        assert providers["toast"]["status"] == "success"
+        assert providers["opentable"]["status"] == "success"
+        assert providers["google_ads"]["status"] == "failed"
+        assert providers["google_ads"]["error_message"] is not None
+        assert providers["google_ads"]["attempts"] == 3
+
+        overview = client.get(
+            "/api/v1/overview", params={"business_date": YESTERDAY.isoformat()}
+        ).json()
+        assert overview["report_status"] == "incomplete"
+        assert overview["freshness"]["missing_sources"] == ["google_ads"]
+        assert overview["freshness"]["is_stale"] is True
+
+        integrations = client.get(
+            "/api/v1/integrations", params={"business_date": YESTERDAY.isoformat()}
+        ).json()
+        assert integrations["missing_sources"] == ["google_ads"]
+        google_integration = next(
+            provider
+            for provider in integrations["providers"]
+            if provider["provider"] == "google_ads"
+        )
+        assert google_integration["latest_status"] == "failed"
+        assert google_integration["data_warning"] is not None
+    finally:
+        assert mock_http.delete("/control/faults").status_code == 200
+
+
+def test_sync_run_returns_409_when_busy(write_api) -> None:
+    client = write_api.client
+    engine = write_api.engine
+    acquired = acquire_lock(engine, PIPELINE_LOCK_NAME, "busy-owner", 600)
+    try:
+        assert acquired is True
+        response = client.post(
+            "/api/v1/sync-runs", params={"business_date": YESTERDAY.isoformat()}
+        )
+        assert response.status_code == 409
+        assert "already in progress" in response.json()["detail"]
+    finally:
+        release_lock(engine, PIPELINE_LOCK_NAME, "busy-owner")
+
+    runs = client.get(
+        "/api/v1/sync-runs", params={"business_date": YESTERDAY.isoformat()}
+    ).json()
+    assert runs == []
+
+    bad_date = client.post(
+        "/api/v1/sync-runs", params={"business_date": "not-a-date"}
+    )
+    assert bad_date.status_code == 422

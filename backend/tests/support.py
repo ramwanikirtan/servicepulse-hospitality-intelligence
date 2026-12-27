@@ -6,14 +6,21 @@ from typing import Any
 
 import app.models  # noqa: F401
 import httpx
-from app.core.config import Settings
+from app.api.deps import (
+    get_db,
+    get_pipeline_client_dep,
+    get_session_factory_dep,
+)
+from app.core.config import Settings, get_settings
 from app.core.constants import LOCATIONS
 from app.core.db import Base
+from app.main import create_app
 from app.models import Location
 from app.pipelines.runner import PipelineResult, run_pipeline
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 DEMO_DATE = date(2026, 3, 29)
@@ -36,6 +43,32 @@ def make_test_settings(**overrides: Any) -> Settings:
     }
     values.update(overrides)
     return Settings(**values)
+
+
+def make_api_client(
+    engine: Engine,
+    *,
+    settings: Settings | None = None,
+    pipeline_client: httpx.Client | None = None,
+    session_factory: sessionmaker[Session] | None = None,
+) -> TestClient:
+    application = create_app()
+
+    def override_get_db():
+        session = Session(engine, expire_on_commit=False)
+        try:
+            yield session
+        finally:
+            session.close()
+
+    application.dependency_overrides[get_db] = override_get_db
+    if settings is not None:
+        application.dependency_overrides[get_settings] = lambda: settings
+    if pipeline_client is not None:
+        application.dependency_overrides[get_pipeline_client_dep] = lambda: pipeline_client
+    if session_factory is not None:
+        application.dependency_overrides[get_session_factory_dep] = lambda: session_factory
+    return TestClient(application)
 
 
 def add_locations(engine: Engine) -> None:

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.time import business_today
 from app.schemas.api import OverviewResponse
 from app.services.overview import UnknownLocationError, build_overview
@@ -19,8 +19,8 @@ def get_overview(
     business_date: date | None = Query(default=None),
     location: str | None = Query(default=None),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> OverviewResponse:
-    settings = get_settings()
     demo_date = business_today(settings)
     target_date = business_date or (demo_date - timedelta(days=1))
     try:

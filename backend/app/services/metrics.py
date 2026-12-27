@@ -8,6 +8,8 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.config import Settings, get_settings
+from app.core.time import ensure_utc, get_zone
 from app.models import AdPerformance, Order, Refund, Reservation
 
 ZERO = Decimal("0.00")
@@ -212,3 +214,162 @@ def growth_pct(current_net: Decimal | None, prior_net: Decimal | None) -> float 
         return None
     change = ((current_net - prior_net) / prior_net) * Decimal(100)
     return round(float(change), 2)
+
+
+def sales_by_service_for_date(
+    session: Session, business_date: date, location_id: int | None = None
+) -> dict[str, SalesAggregate]:
+    refund_subquery = (
+        select(
+            Refund.order_id.label("order_id"),
+            func.coalesce(func.sum(Refund.amount), 0).label("refund_total"),
+        )
+        .group_by(Refund.order_id)
+        .subquery()
+    )
+    stmt = (
+        select(
+            Order.service,
+            func.sum(Order.gross_sales),
+            func.sum(Order.discounts),
+            func.coalesce(func.sum(refund_subquery.c.refund_total), 0),
+            func.count(Order.id),
+            func.sum(Order.covers),
+        )
+        .outerjoin(refund_subquery, Order.id == refund_subquery.c.order_id)
+        .where(Order.business_date == business_date)
+        .group_by(Order.service)
+    )
+    if location_id is not None:
+        stmt = stmt.where(Order.location_id == location_id)
+    groups: dict[str, SalesAggregate] = {}
+    for service, gross, discounts, refunds, count, covers in session.execute(stmt).all():
+        groups[str(service)] = SalesAggregate(
+            has_orders=True,
+            gross_sales=rounded(to_decimal(gross)),
+            discounts=rounded(to_decimal(discounts)),
+            refunds=rounded(to_decimal(refunds)),
+            covers=int(covers or 0),
+            order_count=int(count),
+        )
+    return groups
+
+
+def hourly_sales_for_date(
+    session: Session,
+    business_date: date,
+    location_id: int | None = None,
+    settings: Settings | None = None,
+) -> list[dict[str, object]]:
+    settings = settings or get_settings()
+    zone = get_zone(settings.timezone)
+    refund_subquery = (
+        select(
+            Refund.order_id.label("order_id"),
+            func.coalesce(func.sum(Refund.amount), 0).label("refund_total"),
+        )
+        .group_by(Refund.order_id)
+        .subquery()
+    )
+    stmt = (
+        select(
+            Order.placed_at,
+            Order.gross_sales,
+            Order.discounts,
+            Order.covers,
+            refund_subquery.c.refund_total,
+        )
+        .outerjoin(refund_subquery, Order.id == refund_subquery.c.order_id)
+        .where(Order.business_date == business_date)
+    )
+    if location_id is not None:
+        stmt = stmt.where(Order.location_id == location_id)
+
+    buckets: dict[int, dict[str, object]] = {
+        hour: {
+            "hour": hour,
+            "orders": 0,
+            "covers": 0,
+            "gross_sales": ZERO,
+            "discounts": ZERO,
+            "refunds": ZERO,
+            "net_revenue": ZERO,
+        }
+        for hour in range(24)
+    }
+    for placed_at, gross, discounts, covers, refund_total in session.execute(stmt).all():
+        hour = ensure_utc(placed_at).astimezone(zone).hour
+        bucket = buckets[hour]
+        bucket["orders"] = int(bucket["orders"]) + 1
+        bucket["covers"] = int(bucket["covers"]) + int(covers or 0)
+        bucket["gross_sales"] = to_decimal(bucket["gross_sales"]) + to_decimal(gross)
+        bucket["discounts"] = to_decimal(bucket["discounts"]) + to_decimal(discounts)
+        bucket["refunds"] = to_decimal(bucket["refunds"]) + to_decimal(refund_total)
+        bucket["net_revenue"] = (
+            to_decimal(bucket["net_revenue"])
+            + to_decimal(gross)
+            - to_decimal(discounts)
+            - to_decimal(refund_total)
+        )
+
+    return [
+        {
+            "hour": bucket["hour"],
+            "orders": bucket["orders"],
+            "covers": bucket["covers"] if bucket["orders"] else None,
+            "gross_sales": rounded(to_decimal(bucket["gross_sales"])) if bucket["orders"] else None,
+            "discounts": rounded(to_decimal(bucket["discounts"])) if bucket["orders"] else None,
+            "refunds": rounded(to_decimal(bucket["refunds"])) if bucket["orders"] else None,
+            "net_revenue": rounded(to_decimal(bucket["net_revenue"])) if bucket["orders"] else None,
+        }
+        for bucket in buckets.values()
+    ]
+
+
+def campaigns_for_date(
+    session: Session, business_date: date, location_id: int | None = None
+) -> list[dict[str, object]]:
+    stmt = (
+        select(
+            AdPerformance.campaign_id,
+            func.max(AdPerformance.campaign_name),
+            func.max(AdPerformance.location_id),
+            func.sum(AdPerformance.impressions),
+            func.sum(AdPerformance.clicks),
+            func.sum(AdPerformance.spend),
+            func.sum(AdPerformance.attributed_revenue),
+        )
+        .where(AdPerformance.business_date == business_date)
+        .group_by(AdPerformance.campaign_id)
+    )
+    if location_id is not None:
+        stmt = stmt.where(AdPerformance.location_id == location_id)
+    stmt = stmt.order_by(func.sum(AdPerformance.spend).desc())
+    campaigns: list[dict[str, object]] = []
+    for (
+        campaign_id,
+        campaign_name,
+        location_id_row,
+        impressions,
+        clicks,
+        spend,
+        attributed,
+    ) in session.execute(stmt).all():
+        spend_d = rounded(to_decimal(spend))
+        attributed_d = rounded(to_decimal(attributed))
+        roas = (attributed_d / spend_d) if spend_d > 0 else None
+        cpc = (spend_d / Decimal(int(clicks or 0))) if clicks else None
+        campaigns.append(
+            {
+                "campaign_id": campaign_id,
+                "campaign_name": campaign_name,
+                "location_id": location_id_row,
+                "impressions": int(impressions or 0),
+                "clicks": int(clicks or 0),
+                "spend": spend_d,
+                "attributed_revenue": attributed_d,
+                "roas": rounded(roas, FOUR_PLACES) if roas is not None else None,
+                "cpc": rounded(cpc) if cpc is not None else None,
+            }
+        )
+    return campaigns

@@ -67,13 +67,26 @@ def run_pipeline(
     client: httpx.Client | None = None,
     demo_date: date | None = None,
     providers: Sequence[str] | None = None,
+    run_group_id: str | None = None,
+    lock_owned: bool = False,
 ) -> PipelineResult:
+    """Run one pipeline date.
+
+    When ``lock_owned`` is true, the caller has already acquired the pipeline
+    lock and is responsible for releasing it; otherwise this function acquires
+    and releases the lock itself.
+    """
     settings = settings or get_settings()
     demo_date = demo_date or business_today(settings)
-    run_group_id = str(uuid4())
+    run_group_id = run_group_id or str(uuid4())
     bind = session.get_bind()
-    if not acquire_lock(bind, PIPELINE_LOCK_NAME, run_group_id, settings.pipeline_lock_ttl_seconds):
-        raise PipelineBusyError("another pipeline run is already in progress")
+    acquired = False
+    if not lock_owned:
+        acquired = acquire_lock(
+            bind, PIPELINE_LOCK_NAME, run_group_id, settings.pipeline_lock_ttl_seconds
+        )
+        if not acquired:
+            raise PipelineBusyError("another pipeline run is already in progress")
 
     pipeline_started = now_utc()
     owns_client = client is None
@@ -163,4 +176,5 @@ def run_pipeline(
         if owns_client:
             http_client.close()
         session.rollback()
-        release_lock(bind, PIPELINE_LOCK_NAME, run_group_id)
+        if acquired:
+            release_lock(bind, PIPELINE_LOCK_NAME, run_group_id)

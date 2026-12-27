@@ -3,7 +3,16 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import health, locations, overview
+from app.api.routes import (
+    alerts,
+    analytics,
+    health,
+    integrations,
+    locations,
+    overview,
+    reports,
+    sync_runs,
+)
 from app.core.config import get_settings
 
 
@@ -25,8 +34,13 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     application.include_router(health.router)
-    application.include_router(overview.router, prefix="/api/v1")
+    application.include_router(alerts.router, prefix="/api/v1")
+    application.include_router(analytics.router, prefix="/api/v1")
+    application.include_router(integrations.router, prefix="/api/v1")
     application.include_router(locations.router, prefix="/api/v1")
+    application.include_router(overview.router, prefix="/api/v1")
+    application.include_router(reports.router, prefix="/api/v1")
+    application.include_router(sync_runs.router, prefix="/api/v1")
     return application
 
 

@@ -5,8 +5,8 @@ restaurants. A Python data pipeline pulls data from provider APIs, validates and
 stores it in PostgreSQL, and a React dashboard shows daily performance, alerts
 and (in later stages) a morning briefing.
 
-**Status: work in progress.** The foundation, data pipeline, Overview page and
-CI are in place; the remaining dashboard pages, scheduling, extra providers and
+**Status: work in progress.** The foundation, data pipeline, scheduling and
+Stage 3 API are in place; the remaining dashboard pages, extra providers and
 documentation are still being built.
 
 **All providers are simulated.** Toast, OpenTable, Resy, QuickBooks, Google Ads
@@ -30,6 +30,34 @@ The backend image contains a CLI (`python -m app.cli`):
 
 With Compose running: `docker compose exec backend python -m app.cli run`.
 From the `backend` directory locally: `python -m app.cli run`.
+
+## API
+
+Interactive OpenAPI docs are available at `/docs`.
+
+Read endpoints:
+
+- `GET /health`, `GET /api/v1/overview`, `GET /api/v1/locations`
+- `GET /api/v1/revenue` — daily summary, 24 hourly buckets, lunch/dinner
+  `service_split`, location breakdown and a 14-day trend (no food-versus-beverage
+  metric because the order model has only lunch/dinner service)
+- `GET /api/v1/reservations` — covers, statuses, services, time slots, sources,
+  no-show and cancellation rates
+- `GET /api/v1/marketing` — spend, attributed revenue, ROAS, CPC, clicks,
+  impressions, campaigns and a 14-day trend
+- `GET /api/v1/reports/daily` — group-level deterministic report for a date
+- `GET /api/v1/alerts`, `GET /api/v1/integrations`, `GET /api/v1/sync-runs`
+
+Write endpoints:
+
+- `POST /api/v1/reports/generate` — refresh a daily report
+- `POST /api/v1/alerts/{id}/acknowledge` — acknowledge an alert
+- `POST /api/v1/sync-runs` — start a manual sync and return `202` with a
+  `run_group_id`; returns `409` if a pipeline run already holds the lock. The
+  run executes through in-process FastAPI background tasks and its per-provider
+  results/failures appear in `/api/v1/sync-runs` and `/api/v1/integrations`.
+  This is best-effort work: a process restart after `202` can lose the accepted
+  run, so retry manually or use the CLI after a restart.
 
 This is a portfolio project; more complete setup, architecture and demo
 documentation will be added as the remaining stages are completed.
