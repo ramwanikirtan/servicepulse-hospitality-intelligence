@@ -1,5 +1,3 @@
-import type { LocationResponse, OverviewResponse } from "@/types/api";
-
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
 
 export class ApiError extends Error {
@@ -12,9 +10,18 @@ export class ApiError extends Error {
   }
 }
 
-export interface OverviewQuery {
-  businessDate?: string;
-  location?: string;
+export function apiUrl(
+  path: string,
+  params: Record<string, string | undefined> = {},
+): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value) {
+      search.set(key, value);
+    }
+  }
+  const query = search.toString();
+  return `${path}${query ? `?${query}` : ""}`;
 }
 
 async function readErrorDetail(response: Response): Promise<string> {
@@ -38,24 +45,14 @@ async function readErrorDetail(response: Response): Promise<string> {
   return `The API responded with status ${response.status}.`;
 }
 
-export async function fetchOverview(
-  query: OverviewQuery,
-  signal?: AbortSignal,
-): Promise<OverviewResponse> {
-  const search = new URLSearchParams();
-  if (query.businessDate) {
-    search.set("business_date", query.businessDate);
-  }
-  if (query.location) {
-    search.set("location", query.location);
-  }
-  const queryString = search.toString();
-  const url = `${API_BASE}/api/v1/overview${queryString ? `?${queryString}` : ""}`;
-
+export async function apiRequest<T>(
+  url: string,
+  init: RequestInit = {},
+): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(url, {
-      signal,
+    response = await fetch(`${API_BASE}${url}`, {
+      ...init,
       headers: { Accept: "application/json" },
     });
   } catch (error) {
@@ -67,23 +64,18 @@ export async function fetchOverview(
       0,
     );
   }
-
   if (!response.ok) {
     throw new ApiError(await readErrorDetail(response), response.status);
   }
-
-  return (await response.json()) as OverviewResponse;
+  return (await response.json()) as T;
 }
 
-export async function fetchLocations(
-  signal?: AbortSignal,
-): Promise<LocationResponse[]> {
-  const response = await fetch(`${API_BASE}/api/v1/locations`, {
-    signal,
-    headers: { Accept: "application/json" },
-  });
-  if (!response.ok) {
-    throw new ApiError(await readErrorDetail(response), response.status);
-  }
-  return (await response.json()) as LocationResponse[];
+export function apiPost<T>(url: string): Promise<T> {
+  return apiRequest<T>(url, { method: "POST" });
+}
+
+export function errorMessage(error: unknown): string {
+  return error instanceof ApiError
+    ? error.message
+    : "Something went wrong while talking to the API.";
 }

@@ -184,6 +184,7 @@ class ReservationSourceMetric(BaseModel):
 class ReservationSummaryResponse(BaseModel):
     total_reservations: int
     total_covers: int
+    expected_covers: int = Field(description="Booked covers excluding cancelled reservations.")
     eligible_reservations: int | None
     no_shows: int
     cancelled: int
@@ -300,7 +301,7 @@ class SyncRunAccepted(BaseModel):
     run_group_id: str
     business_date: date
     status: Literal["accepted"] = "accepted"
-    providers: list[str] | None = None
+    providers: list[str]
 
 
 class ProviderIntegration(BaseModel):

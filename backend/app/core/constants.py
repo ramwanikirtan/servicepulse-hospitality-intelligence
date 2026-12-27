@@ -10,6 +10,12 @@ LOCATION_TIMEZONES: dict[str, str] = {
 }
 LOCATION_CAPACITY: dict[str, int] = {str(item["slug"]): int(item["capacity"]) for item in LOCATIONS}
 
+PROVIDER_LABELS: dict[str, str] = {
+    "toast": "Toast",
+    "opentable": "OpenTable",
+    "google_ads": "Google Ads",
+}
+
 RESERVATION_SERVICES: tuple[str, ...] = ("lunch", "dinner")
 RESERVATION_FUTURE_DAYS = 14
 SUPPORTED_CURRENCY = "GBP"

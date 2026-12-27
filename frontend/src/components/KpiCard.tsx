@@ -10,7 +10,6 @@ interface KpiCardProps {
   icon: LucideIcon;
   hint: ReactNode;
   children?: ReactNode;
-  iconClassName?: string;
 }
 
 export function KpiCard({
@@ -19,7 +18,6 @@ export function KpiCard({
   icon: Icon,
   hint,
   children,
-  iconClassName,
 }: KpiCardProps) {
   const isMissing = value === "N/A";
 
@@ -30,10 +28,7 @@ export function KpiCard({
           {label}
         </p>
         <div
-          className={cn(
-            "flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-600",
-            iconClassName,
-          )}
+          className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-50 text-teal-700"
         >
           <Icon className="h-4 w-4" aria-hidden="true" />
         </div>

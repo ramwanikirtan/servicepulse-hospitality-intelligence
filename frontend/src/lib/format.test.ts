@@ -4,8 +4,12 @@ import {
   formatLondonTimestamp,
   formatMoney,
   formatPercent,
+  formatMetric,
   formatSignedPercent,
+  nextDay,
   previousDay,
+  retryCount,
+  sharePct,
   sourceLabel,
 } from "@/lib/format";
 
@@ -33,11 +37,33 @@ describe("format helpers", () => {
   it("moves to the previous calendar day across month boundaries", () => {
     expect(previousDay("2026-03-01")).toBe("2026-02-28");
     expect(previousDay("2026-03-29")).toBe("2026-03-28");
+    expect(nextDay("2026-03-28")).toBe("2026-03-29");
+    expect(nextDay("2026-12-31")).toBe("2027-01-01");
   });
 
   it("labels known providers", () => {
     expect(sourceLabel("toast")).toBe("Toast");
     expect(sourceLabel("opentable")).toBe("OpenTable");
     expect(sourceLabel("google_ads")).toBe("Google Ads");
+  });
+
+  it("formats a metric using its stored unit", () => {
+    expect(formatMetric("8184.1500", "GBP")).toBe("£8,184.15");
+    expect(formatMetric("-30.0000", "%")).toBe("-30.0%");
+    expect(formatMetric("1.2385", "x")).toBe("1.24x");
+    expect(formatMetric("140.0000", "covers")).toBe("140 covers");
+    expect(formatMetric(null, "GBP")).toBe("N/A");
+  });
+
+  it("returns null shares for zero or missing totals", () => {
+    expect(sharePct(5, 20)).toBe(25);
+    expect(sharePct(0, 0)).toBeNull();
+    expect(sharePct(null, 20)).toBeNull();
+  });
+
+  it("counts only requests beyond the minimum as retries", () => {
+    expect(retryCount({ status: "success", attempts: 4, pages_fetched: 3 })).toBe(1);
+    expect(retryCount({ status: "failed", attempts: 3, pages_fetched: 0 })).toBe(2);
+    expect(retryCount({ status: "failed", attempts: 0, pages_fetched: 0 })).toBe(0);
   });
 });

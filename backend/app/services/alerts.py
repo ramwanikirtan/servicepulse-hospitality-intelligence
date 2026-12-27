@@ -7,7 +7,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.constants import LOCATION_CAPACITY
+from app.core.constants import LOCATION_CAPACITY, PROVIDER_LABELS
 from app.models import Alert, Location, SyncRun
 from app.services.metrics import (
     ads_for_date,
@@ -151,7 +151,8 @@ def build_alert_candidates(session: Session, business_date: date) -> list[AlertC
                 threshold=None,
                 unit=None,
                 explanation=(
-                    f"{run.provider} connector failed for {business_date.isoformat()}: "
+                    f"{PROVIDER_LABELS.get(run.provider, run.provider)} sync failed for "
+                    f"{business_date.isoformat()}: "
                     f"{run.error_message or 'unknown error'}"
                 ),
             )

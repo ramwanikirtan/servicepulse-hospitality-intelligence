@@ -277,6 +277,7 @@ def build_reservation_response(
         summary=ReservationSummaryResponse(
             total_reservations=summary.total,
             total_covers=total_covers,
+            expected_covers=sum(r.party_size for r in rows if r.status != "cancelled"),
             eligible_reservations=eligible,
             no_shows=summary.no_shows,
             cancelled=summary.cancelled,

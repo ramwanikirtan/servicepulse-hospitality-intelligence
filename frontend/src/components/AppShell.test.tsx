@@ -1,15 +1,23 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import { AppShell } from "@/components/AppShell";
+import { mockApi } from "@/test/render";
 
 describe("AppShell", () => {
+  beforeEach(() => {
+    mockApi({});
+  });
+
   it("renders the page content, demo label and skip link", () => {
     render(
-      <AppShell>
-        <p>Page content</p>
-      </AppShell>,
+      <MemoryRouter>
+        <AppShell>
+          <p>Page content</p>
+        </AppShell>
+      </MemoryRouter>,
     );
 
     expect(screen.getByText("Page content")).toBeInTheDocument();
@@ -21,9 +29,11 @@ describe("AppShell", () => {
   it("opens and closes the mobile navigation menu", async () => {
     const user = userEvent.setup();
     render(
-      <AppShell>
-        <p>Page content</p>
-      </AppShell>,
+      <MemoryRouter>
+        <AppShell>
+          <p>Page content</p>
+        </AppShell>
+      </MemoryRouter>,
     );
 
     const openButton = screen.getByRole("button", { name: "Open navigation menu" });

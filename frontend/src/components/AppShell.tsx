@@ -9,24 +9,34 @@ import {
   Menu,
   PlugZap,
   TrendingUp,
+  TriangleAlert,
   X,
 } from "lucide-react";
+import { NavLink, useLocation } from "react-router-dom";
 
+import { apiUrl } from "@/api/client";
+import { FilterBar } from "@/components/FilterBar";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useApi } from "@/hooks/useApi";
+import { useFilters } from "@/hooks/useFilters";
+import { formatLondonTimestamp, formatLongDate, sourceLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import type { HealthResponse, IntegrationResponse } from "@/types/api";
 
 interface AppShellProps {
   children: ReactNode;
 }
 
-const UPCOMING_NAV = [
-  { label: "Daily Briefing", icon: BookOpenText },
-  { label: "Revenue & Covers", icon: TrendingUp },
-  { label: "Reservations", icon: CalendarCheck2 },
-  { label: "Marketing", icon: Megaphone },
-  { label: "Alerts", icon: BellRing },
-  { label: "Integrations", icon: PlugZap },
+const NAV_ITEMS = [
+  { label: "Overview", path: "/", icon: LayoutDashboard },
+  { label: "Morning briefing", path: "/briefing", icon: BookOpenText },
+  { label: "Revenue", path: "/revenue", icon: TrendingUp },
+  { label: "Reservations", path: "/reservations", icon: CalendarCheck2 },
+  { label: "Marketing", path: "/marketing", icon: Megaphone },
+  { label: "Alerts", path: "/alerts", icon: BellRing },
+  { label: "Integrations", path: "/integrations", icon: PlugZap },
 ];
 
 function BrandMark() {
@@ -48,6 +58,7 @@ function BrandMark() {
 }
 
 function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
+  const { search } = useLocation();
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between px-5 pb-6 pt-6">
@@ -69,38 +80,25 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
         <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-sidebar-muted/80">
           Workspace
         </p>
-        <a
-          href="#overview"
-          aria-current="page"
-          onClick={onNavigate}
-          className="flex items-center gap-3 rounded-lg bg-teal-400/10 px-3 py-2.5 text-sm font-medium text-white ring-1 ring-inset ring-teal-400/20"
-        >
-          <LayoutDashboard className="h-4 w-4 text-teal-300" aria-hidden="true" />
-          Overview
-        </a>
-
-        <p className="px-3 pb-2 pt-6 text-[11px] font-semibold uppercase tracking-[0.14em] text-sidebar-muted/80">
-          Coming in later phases
-        </p>
-        {UPCOMING_NAV.map((item) => {
-          const Icon = item.icon;
-          return (
-            <div
-              key={item.label}
-              aria-disabled="true"
-              title={`${item.label} is not available in phase 1`}
-              className="flex cursor-not-allowed items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-sm text-sidebar-muted opacity-70"
-            >
-              <span className="flex items-center gap-3">
-                <Icon className="h-4 w-4" aria-hidden="true" />
-                {item.label}
-              </span>
-              <span className="rounded-full border border-white/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-sidebar-muted">
-                Soon
-              </span>
-            </div>
-          );
-        })}
+        {NAV_ITEMS.map(({ label, path, icon: Icon }) => (
+          <NavLink
+            key={path}
+            to={{ pathname: path, search }}
+            end
+            onClick={onNavigate}
+            className={({ isActive }) =>
+              cn(
+                "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400",
+                isActive
+                  ? "bg-teal-400/10 text-white ring-1 ring-inset ring-teal-400/20"
+                  : "text-sidebar-muted hover:bg-white/5 hover:text-white",
+              )
+            }
+          >
+            <Icon className="h-4 w-4 text-teal-300" aria-hidden="true" />
+            {label}
+          </NavLink>
+        ))}
       </nav>
 
       <div className="m-3 rounded-lg border border-white/10 bg-white/[0.04] p-4">
@@ -122,6 +120,13 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 
 export function AppShell({ children }: AppShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const { pathname } = useLocation();
+  const { date } = useFilters();
+  const { data: health } = useApi<HealthResponse>("/health");
+  const { data: integrations } = useApi<IntegrationResponse>(
+    apiUrl("/api/v1/integrations", { business_date: date }),
+  );
+  const pageName = NAV_ITEMS.find((item) => item.path === pathname)?.label ?? "Overview";
 
   useEffect(() => {
     if (!mobileOpen) {
@@ -188,13 +193,21 @@ export function AppShell({ children }: AppShellProps) {
               <span className="text-slate-300" aria-hidden="true">
                 /
               </span>
-              <span className="font-medium text-slate-900">Overview</span>
+              <span className="font-medium text-slate-900">{pageName}</span>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <Badge variant="warning" className="gap-1.5">
-              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden="true" />
+            {integrations ? (
+              <p className="hidden text-xs text-slate-500 sm:block">
+                Last successful sync:{" "}
+                <span className="font-medium text-slate-700">
+                  {formatLondonTimestamp(integrations.latest_successful_sync)}
+                </span>
+              </p>
+            ) : null}
+            <Badge variant="info" className="gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full bg-teal-500" aria-hidden="true" />
               Demo data
             </Badge>
           </div>
@@ -204,6 +217,24 @@ export function AppShell({ children }: AppShellProps) {
           id="main-content"
           className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8"
         >
+          <div className="mb-6">
+            <FilterBar today={health?.demo_date ?? null} />
+          </div>
+          {integrations && integrations.missing_sources.length > 0 ? (
+            <Alert variant="warning" className="mb-6">
+              <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <div>
+                <AlertTitle>
+                  Incomplete data for {formatLongDate(integrations.business_date)}
+                </AlertTitle>
+                <AlertDescription>
+                  No successful sync from{" "}
+                  {integrations.missing_sources.map(sourceLabel).join(", ")}. Figures for
+                  this date may be missing or out of date.
+                </AlertDescription>
+              </div>
+            </Alert>
+          ) : null}
           {children}
         </main>
       </div>

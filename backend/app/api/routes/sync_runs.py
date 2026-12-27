@@ -10,9 +10,9 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.deps import get_db, get_pipeline_client_dep, get_session_factory_dep
 from app.core.config import Settings, get_settings
-from app.core.time import business_today, default_business_date
+from app.core.time import business_today, default_business_date, ensure_utc
 from app.models import SyncRun
-from app.pipelines.runner import run_pipeline
+from app.pipelines.runner import CONNECTORS, run_pipeline
 from app.schemas.api import SyncRunAccepted, SyncRunResponse
 from app.services.locks import PIPELINE_LOCK_NAME, acquire_lock, release_lock
 
@@ -27,8 +27,8 @@ def _sync_run_response(row: SyncRun) -> SyncRunResponse:
         business_date=row.business_date,
         trigger=row.trigger,
         status=row.status,
-        started_at=row.started_at,
-        finished_at=row.finished_at,
+        started_at=ensure_utc(row.started_at),
+        finished_at=ensure_utc(row.finished_at) if row.finished_at else None,
         duration_ms=row.duration_ms,
         records_fetched=row.records_fetched,
         records_upserted=row.records_upserted,
@@ -110,4 +110,6 @@ def create_sync_run(
         session_factory,
         pipeline_client,
     )
-    return SyncRunAccepted(run_group_id=run_group_id, business_date=target_date)
+    return SyncRunAccepted(
+        run_group_id=run_group_id, business_date=target_date, providers=list(CONNECTORS)
+    )

@@ -17,7 +17,7 @@ export function ErrorPanel({ message, onRetry, isRetrying }: ErrorPanelProps) {
           <TriangleAlert className="h-5 w-5" aria-hidden="true" />
         </div>
         <h2 className="mt-4 text-lg font-semibold text-slate-900">
-          We couldn't load the overview
+          We couldn't load this page
         </h2>
         <p className="mt-2 max-w-md text-sm leading-relaxed text-slate-500">
           {message}

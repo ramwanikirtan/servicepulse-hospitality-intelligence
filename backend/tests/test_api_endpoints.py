@@ -302,6 +302,9 @@ def test_reservations_match_source_data(seeded_api) -> None:
     body = response.json()
     assert body["summary"]["total_reservations"] == len(yesterday_reservations)
     assert body["summary"]["total_covers"] == sum(r["party_size"] for r in yesterday_reservations)
+    assert body["summary"]["expected_covers"] == sum(
+        r["party_size"] for r in yesterday_reservations if r["status"] != "cancelled"
+    )
     assert body["summary"]["no_shows"] == expected_no_shows
     expected_no_show_rate_body = (
         float(expected_no_show_rate) if expected_no_show_rate is not None else None
@@ -409,9 +412,36 @@ def test_daily_report_generation_and_refresh(seeded_api) -> None:
         "/api/v1/reports/daily", params={"business_date": YESTERDAY.isoformat()}
     )
     assert complete.status_code == 200
-    assert complete.json()["status"] == "complete"
-    assert complete.json()["missing_sources"] == []
-    assert len(complete.json()["statements"]) > 0
+    complete_body = complete.json()
+    assert complete_body["status"] == "complete"
+    assert complete_body["missing_sources"] == []
+    statements = {statement["metric_key"]: statement for statement in complete_body["statements"]}
+    assert "group_net_revenue" in statements
+    assert "group_revenue_growth" in statements
+    assert "same weekday last week" in statements["group_revenue_growth"]["text"]
+    for location in ("mayfair", "soho", "chelsea"):
+        assert f"location_{location}_net_revenue" in statements
+        assert f"location_{location}_revenue_growth" in statements
+    assert Decimal(statements["data_freshness"]["metric_value"]) == Decimal("3")
+    assert statements["data_freshness"]["metric_unit"] == "sources"
+    expected_covers = sum(
+        int(reservation["party_size"])
+        for reservation in seeded_api.dataset["opentable"]["reservations"]
+        if reservation["business_date"] == DEMO_DATE.isoformat()
+        and reservation["status"] != "cancelled"
+    )
+    assert Decimal(statements["expected_covers"]["metric_value"]) == Decimal(expected_covers)
+    assert Decimal(statements["alerts_summary"]["metric_value"]) == Decimal("3")
+    assert "alert_revenue_decline_chelsea" in statements
+    assert "action_revenue_decline_chelsea" in statements
+    assert "alert_high_no_show_rate_soho" in statements
+    assert "action_marketing_inefficiency_chelsea" in statements
+    assert "Observed" in statements["alert_high_no_show_rate_soho"]["text"]
+    assert "threshold" in statements["alert_high_no_show_rate_soho"]["text"]
+
+    # Mayfair is over capacity today, which this morning's briefing must raise.
+    assert Decimal(statements["upcoming_reservation_pressure_mayfair"]["metric_value"]) > 120
+    assert "action_reservation_pressure_mayfair" in statements
 
     stale = client.get(
         "/api/v1/reports/daily", params={"business_date": STALE_DATE.isoformat()}
@@ -419,10 +449,13 @@ def test_daily_report_generation_and_refresh(seeded_api) -> None:
     assert stale.status_code == 200
     assert stale.json()["status"] == "incomplete"
     assert stale.json()["missing_sources"] == ["google_ads"]
-    assert any(
-        statement["metric_key"] == "missing_source_google_ads"
-        for statement in stale.json()["statements"]
-    )
+    stale_statements = {
+        statement["metric_key"]: statement for statement in stale.json()["statements"]
+    }
+    assert "missing_source_google_ads" in stale_statements
+    assert "alert_integration_failure_google_ads" in stale_statements
+    assert "action_integration_failure_google_ads" in stale_statements
+    assert Decimal(stale_statements["data_freshness"]["metric_value"]) == Decimal("2")
 
     missing = client.get(
         "/api/v1/reports/daily", params={"business_date": FUTURE_DATE.isoformat()}
@@ -435,6 +468,14 @@ def test_daily_report_generation_and_refresh(seeded_api) -> None:
     assert generated.status_code == 200
     assert generated.json()["status"] == "incomplete"
     assert generated.json()["missing_sources"] == REQUIRED_SOURCES
+    future_statements = {
+        statement["metric_key"]: statement for statement in generated.json()["statements"]
+    }
+    assert "action_none" in future_statements
+    assert "alerts_summary" in future_statements
+    assert Decimal(future_statements["alerts_summary"]["metric_value"]) == Decimal("0")
+    assert future_statements["expected_covers"]["metric_value"] is None
+    assert "N/A" in future_statements["expected_covers"]["text"]
     report_id = generated.json()["id"]
     statement_count = len(generated.json()["statements"])
 
@@ -667,12 +708,15 @@ def test_sync_run_success_visible_through_api(write_api) -> None:
     run_group_id = body["run_group_id"]
     assert body["business_date"] == YESTERDAY.isoformat()
     assert body["status"] == "accepted"
+    assert body["providers"] == REQUIRED_SOURCES
 
     runs = client.get("/api/v1/sync-runs", params={"run_group_id": run_group_id}).json()
     assert len(runs) == len(REQUIRED_SOURCES)
     assert {run["provider"] for run in runs} == set(REQUIRED_SOURCES)
     assert all(run["status"] == "success" for run in runs)
     assert all(run["records_upserted"] > 0 for run in runs)
+    # Without an offset, browsers would read these as local time.
+    assert all(datetime.fromisoformat(run["started_at"]).tzinfo is not None for run in runs)
 
     overview = client.get(
         "/api/v1/overview", params={"business_date": YESTERDAY.isoformat()}
@@ -757,3 +801,43 @@ def test_sync_run_returns_409_when_busy(write_api) -> None:
         "/api/v1/sync-runs", params={"business_date": "not-a-date"}
     )
     assert bad_date.status_code == 422
+
+
+def test_one_nightly_run_gives_the_briefing_todays_covers(write_api) -> None:
+    """The scheduler only processes yesterday; today's demand must still be there."""
+    assert (
+        write_api.client.post(
+            "/api/v1/sync-runs", params={"business_date": YESTERDAY.isoformat()}
+        ).status_code
+        == 202
+    )
+    report = write_api.client.get("/api/v1/reports/daily").json()
+    statements = {row["metric_key"]: row for row in report["statements"]}
+    expected = sum(
+        row["party_size"]
+        for row in write_api.dataset["opentable"]["reservations"]
+        if row["business_date"] == DEMO_DATE.isoformat() and row["status"] != "cancelled"
+    )
+    assert Decimal(statements["expected_covers"]["metric_value"]) == expected
+    assert "action_reservation_pressure_mayfair" in statements
+
+
+def test_briefing_drops_the_replay_action_once_a_source_recovers(write_api) -> None:
+    client = write_api.client
+    params = {"business_date": YESTERDAY.isoformat()}
+    write_api.mock_http.post(
+        "/control/faults", json={"provider": "google_ads", "status_code": 500}
+    )
+    client.post("/api/v1/sync-runs", params=params)
+    failed = client.get("/api/v1/reports/daily", params=params).json()
+    assert "action_integration_failure_google_ads" in {
+        row["metric_key"] for row in failed["statements"]
+    }
+
+    write_api.mock_http.delete("/control/faults")
+    client.post("/api/v1/sync-runs", params=params)
+    healed = client.get("/api/v1/reports/daily", params=params).json()
+    statements = {row["metric_key"]: row["text"] for row in healed["statements"]}
+    assert healed["status"] == "complete"
+    assert "Since recovered." in statements["alert_integration_failure_google_ads"]
+    assert "action_integration_failure_google_ads" not in statements

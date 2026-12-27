@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from uuid import uuid4
 
 import httpx
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.connectors import (
@@ -16,7 +17,7 @@ from app.connectors import (
 )
 from app.core.config import Settings, get_settings
 from app.core.time import business_today, now_utc
-from app.models import SyncRun
+from app.models import DailyReport, SyncRun
 from app.pipelines.upsert import (
     get_location_map,
     upsert_ads,
@@ -43,11 +44,17 @@ class PipelineResult:
     duration_ms: int
 
 
+CONNECTORS: dict[str, type[BaseConnector]] = {
+    "toast": ToastConnector,
+    "opentable": OpenTableConnector,
+    "google_ads": GoogleAdsConnector,
+}
+
+
 def build_connectors(client: httpx.Client, settings: Settings) -> dict[str, BaseConnector]:
     return {
-        "toast": ToastConnector(client, settings.mock_base_url, settings),
-        "opentable": OpenTableConnector(client, settings.mock_base_url, settings),
-        "google_ads": GoogleAdsConnector(client, settings.mock_base_url, settings),
+        provider: connector(client, settings.mock_base_url, settings)
+        for provider, connector in CONNECTORS.items()
     }
 
 
@@ -88,6 +95,10 @@ def run_pipeline(
         if not acquired:
             raise PipelineBusyError("another pipeline run is already in progress")
 
+    # The nightly run processes yesterday, but the morning briefing also needs
+    # today's bookings, so recent runs fetch upcoming reservations too.
+    next_day = business_date + timedelta(days=1)
+    include_future = next_day >= demo_date
     pipeline_started = now_utc()
     owns_client = client is None
     http_client = client or httpx.Client(timeout=settings.http_timeout_seconds)
@@ -119,9 +130,7 @@ def run_pipeline(
             # acquire_lock can mark as failed once the lock expires.
             session.commit()
             try:
-                fetch_result = connector.fetch(
-                    business_date, include_future=(business_date == demo_date)
-                )
+                fetch_result = connector.fetch(business_date, include_future=include_future)
                 upserter = UPSERTERS[connector.dataset]
                 upserted = upserter(session, fetch_result.records, location_map)
                 finished = now_utc()
@@ -149,7 +158,13 @@ def run_pipeline(
                 statuses[provider] = "failed"
 
         alerts_evaluated = evaluate_alerts_for_date(session, business_date)
-        report = refresh_daily_report(session, business_date, demo_date, settings)
+        if include_future:
+            evaluate_alerts_for_date(session, next_day)
+        report = refresh_daily_report(session, business_date, settings)
+        # The previous day's briefing quotes this day's expected covers.
+        previous_day = business_date - timedelta(days=1)
+        if session.scalar(select(DailyReport.id).where(DailyReport.business_date == previous_day)):
+            refresh_daily_report(session, previous_day, settings)
         missing_sources = list(report.missing_sources)
         report_status = report.status
         session.commit()

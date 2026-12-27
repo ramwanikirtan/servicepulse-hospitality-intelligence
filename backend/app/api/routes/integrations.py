@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_db
 from app.api.routes.sync_runs import _sync_run_response
 from app.core.config import Settings, get_settings
+from app.core.constants import PROVIDER_LABELS
 from app.core.time import default_business_date, ensure_utc
 from app.models import DailyReport, SyncRun
 from app.schemas.api import IntegrationResponse, ProviderIntegration
@@ -63,7 +64,8 @@ def get_integrations(
                 attempts=latest.attempts if latest else 0,
                 error_message=latest.error_message if latest else None,
                 data_warning=(
-                    f"{provider} has no successful sync for {target_date.isoformat()}"
+                    f"{PROVIDER_LABELS.get(provider, provider)} has no successful sync for "
+                    f"{target_date.isoformat()}"
                     if provider in missing_sources
                     else None
                 ),

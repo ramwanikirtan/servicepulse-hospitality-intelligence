@@ -3,18 +3,37 @@
 ServicePulse is a hospitality operations dashboard for a small group of London
 restaurants. A Python data pipeline pulls data from provider APIs, validates and
 stores it in PostgreSQL, and a React dashboard shows daily performance, alerts
-and (in later stages) a morning briefing.
+and a morning briefing.
 
-**Status: work in progress.** The foundation, data pipeline, scheduling and
-Stage 3 API are in place; the remaining dashboard pages, extra providers and
-documentation are still being built.
+**Status: work in progress.** The pipeline, scheduling, API and dashboard are in
+place; Resy, QuickBooks and Meta Ads are still being added.
 
-**All providers are simulated.** Toast, OpenTable, Resy, QuickBooks, Google Ads
-and Meta Ads are represented by local mock HTTP services. No real provider
+**All providers are simulated.** Toast, OpenTable and Google Ads are represented
+by a local mock HTTP service. No real provider
 credentials are used and no live restaurant data is shown.
 
 Tech stack: Python 3.12+, FastAPI, SQLAlchemy, Alembic, PostgreSQL, React,
 TypeScript, Vite, Tailwind CSS, Docker Compose and GitHub Actions.
+
+## Dashboard
+
+![Overview page](docs/images/overview.png)
+
+| Page | What it shows |
+| --- | --- |
+| Overview | Net revenue, covers, average spend, no-show rate, trend, locations |
+| Morning briefing | Template-based summary, actions and freshness; every statement names its metric |
+| Revenue | Daily and hourly trends, food vs beverage, discounts, refunds, locations |
+| Reservations | Expected covers, statuses, time slots, no-shows, booking sources |
+| Marketing | Spend, clicks, impressions, attributed revenue, ROAS, campaigns |
+| Alerts | Severity, observed value, threshold and acknowledgement |
+| Integrations | Last sync, run history, record counts, retries, failures, manual sync |
+
+![Morning briefing](docs/images/briefing.png)
+![Revenue page](docs/images/revenue.png)
+![Integrations page after a simulated Google Ads failure](docs/images/integrations-failure.png)
+
+The screenshots are of the running app with the seeded demo data.
 
 ## Running the pipeline
 

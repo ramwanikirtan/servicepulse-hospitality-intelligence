@@ -20,7 +20,8 @@ export function GrowthBadge({
 
   const positive = value > 0;
   const negative = value < 0;
-  const variant = positive ? "success" : negative ? "destructive" : "secondary";
+  // Red matches the alert rule: only a fall of more than 15% is a warning.
+  const variant = positive ? "success" : value < -15 ? "destructive" : "secondary";
   const Icon = positive ? TrendingUp : negative ? TrendingDown : Minus;
 
   return (

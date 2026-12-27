@@ -12,9 +12,10 @@ records what was chosen and why, so it can be explained in a review.
   `DEMO_DATE` is unset, "today" is the real date in `TIMEZONE` (Europe/London);
   `Settings.demo_date` is therefore optional and defaults to `None`.
 - **Orders run through yesterday.** `DEMO_DATE - 1` is the default Overview
-  date because it is the latest day with complete POS data. A pipeline run for
-  `DEMO_DATE` still syncs OpenTable (today + next 14 days), while Toast and
-  Google Ads return empty payloads for today.
+  date because it is the latest day with complete POS data. A run for yesterday
+  or later also syncs OpenTable for the next 14 days, because the nightly run only
+  processes yesterday and the briefing still needs today's bookings. Toast and
+  Google Ads return empty payloads for `DEMO_DATE`.
 - **Business dates are Europe/London; timestamps are stored in UTC.** Each
   location carries `Europe/London` as its timezone. A connector rejects an
   order/reservation whose payload `business_date` does not match the London
@@ -122,8 +123,6 @@ records what was chosen and why, so it can be explained in a review.
   Docker. No metrics are hardcoded in React.
 - **shadcn-style local components.** Button/Card/Badge primitives follow the
   shadcn pattern (Tailwind + `cn`) without running the shadcn CLI generator.
-- **Phase 1 UI is the Overview page only.** Other sidebar destinations are
-  visibly marked as coming in later phases rather than linking to empty pages.
 - **SQLite is the fast test database; PostgreSQL is the runtime database.**
   Models use portable SQLAlchemy types. Compose and `.env.example` target
   PostgreSQL. Tests can optionally point at Postgres through `TEST_DATABASE_URL`.
@@ -249,3 +248,25 @@ records what was chosen and why, so it can be explained in a review.
   the demo dataset triggers all five: Chelsea revenue decline and marketing
   inefficiency and Soho no-shows (yesterday), Mayfair dinner pressure
   (`DEMO_DATE`), and the Google Ads failure (`DEMO_DATE - 7`).
+
+## Dashboard and morning briefing (Stage 4)
+
+- **Filters live in the URL** (`?date=&location=`), so they survive navigation,
+  reloads and sharing. React Router provides the routes. No client state library
+  is used: one `useApi` hook covers loading, refresh and errors for every page.
+- **Old figures are never shown under a new filter.** If a refresh of the same
+  URL fails, the loaded figures stay with a warning. If a different date or
+  location fails, the page shows the error instead.
+- **A briefing for date D is read on the morning of D+1.** It reports D's
+  performance, D+1's expected covers and D+1's capacity alerts. Expected covers
+  are N/A, not zero, when no reservations are synced for D+1. Each run also
+  refreshes the previous day's briefing, because it quotes this day's covers.
+- **Recovered connector failures stay in the briefing as history** ("Since
+  recovered") but no longer produce a replay action.
+- **The briefing is group-level.** The location filter hides statements about
+  other locations; group statements stay visible. Integrations ignores the
+  location filter because syncs are group-wide.
+- **Manual sync polls real rows.** The page polls `/sync-runs` for the returned
+  `run_group_id` and only reports success once every provider row has finished.
+- **Colours:** teal for actions and charts, indigo for a second series, amber and
+  red only for warnings. A revenue fall is red only past the 15% alert threshold.

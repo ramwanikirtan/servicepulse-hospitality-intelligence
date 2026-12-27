@@ -60,12 +60,7 @@ def generate_daily_report(
     settings: Settings = Depends(get_settings),
 ) -> DailyReportResponse:
     target_date = business_date or default_business_date(settings)
-    report = refresh_daily_report(
-        db,
-        target_date,
-        demo_date=default_business_date(settings),
-        settings=settings,
-    )
+    report = refresh_daily_report(db, target_date, settings)
     db.commit()
     db.refresh(report, attribute_names=["statements"])
     return DailyReportResponse(

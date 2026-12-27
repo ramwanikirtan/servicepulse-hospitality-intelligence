@@ -119,8 +119,16 @@ export function formatLondonTimestamp(isoTimestamp: string | null): string {
 }
 
 export function previousDay(isoDate: string): string {
+  return shiftDay(isoDate, -1);
+}
+
+export function nextDay(isoDate: string): string {
+  return shiftDay(isoDate, 1);
+}
+
+function shiftDay(isoDate: string, days: number): string {
   const date = parseIsoDate(isoDate);
-  date.setDate(date.getDate() - 1);
+  date.setDate(date.getDate() + days);
   const year = date.getFullYear();
   const month = `${date.getMonth() + 1}`.padStart(2, "0");
   const day = `${date.getDate()}`.padStart(2, "0");
@@ -145,4 +153,40 @@ export function sourceLabel(source: string): string {
     default:
       return titleCase(source);
   }
+}
+
+/** Format an alert or briefing value using the unit stored beside it. */
+export function formatMetric(
+  value: string | null | undefined,
+  unit: string | null | undefined,
+): string {
+  const numeric = parseMoney(value);
+  if (numeric === null) {
+    return "N/A";
+  }
+  switch (unit) {
+    case "GBP":
+      return formatMoney(numeric, "GBP", 2);
+    case "%":
+      return `${numeric.toFixed(1)}%`;
+    case "x":
+      return `${numeric.toFixed(2)}x`;
+    default:
+      return `${formatInteger(numeric)}${unit ? ` ${unit}` : ""}`;
+  }
+}
+
+/** Share of a total as a percentage, or null when the total is zero or unknown. */
+export function sharePct(part: number | null, total: number | null): number | null {
+  return part === null || total === null || total === 0 ? null : (part / total) * 100;
+}
+
+/** Extra HTTP requests beyond the ones a clean run would have needed. */
+export function retryCount(run: {
+  status: string;
+  attempts: number;
+  pages_fetched: number;
+}): number {
+  const needed = run.status === "success" ? run.pages_fetched : 1;
+  return Math.max(0, run.attempts - needed);
 }
